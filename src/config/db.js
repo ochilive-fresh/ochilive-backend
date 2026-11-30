@@ -1,31 +1,27 @@
-const mongoose = require('mongoose');
-const User = require('../models/User');
+const prisma = require('../db/prisma');
 
 const connectDB = async () => {
-  if (!process.env.MONGO_URI) {
-    console.log('MONGO_URI not set. Skipping MongoDB connection.');
+  if (!process.env.DATABASE_URL) {
+    console.log('DATABASE_URL not set. Skipping database connection.');
     return false;
   }
 
-  try {
-    await mongoose.connect(process.env.MONGO_URI, {
-      serverSelectionTimeoutMS: 10000,
-      socketTimeoutMS: 45000,
-    });
-
-    const indexes = await User.collection.indexes();
-    const legacyEmailIndex = indexes.find((index) => index.name === 'email_1' && index.unique);
-    if (legacyEmailIndex) await User.collection.dropIndex(legacyEmailIndex.name);
-    await User.collection.createIndex({ email: 1 }, { name: 'email_1' });
-
-    console.log('✅ MongoDB connected successfully');
-    console.log(`📡 Database host: ${mongoose.connection.host}`);
-    console.log(`🗄️  Database name: ${mongoose.connection.name}`);
-    return true;
-  } catch (err) {
-    console.error('❌ MongoDB connection error:', err.message);
-    return false;
+  // Neon free tier suspends after inactivity; the first connection wakes it,
+  // so retry a few times before giving up.
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    try {
+      await prisma.$connect();
+      await prisma.$queryRaw`SELECT 1`;
+      console.log('PostgreSQL connected successfully');
+      return true;
+    } catch (err) {
+      console.error(`PostgreSQL connection error (attempt ${attempt}/5):`, err.message);
+      if (attempt < 5) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+    }
   }
+  return false;
 };
 
 module.exports = connectDB;

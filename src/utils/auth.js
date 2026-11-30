@@ -23,6 +23,7 @@ const sanitizeUser = (user) => ({
   username: user.username,
   profilePictureUrl: user.profilePictureUrl || '',
   accountType: user.accountType || 'creator',
+  role: user.role || 'user',
   comedyProfile: user.comedyProfile || null,
 });
 

@@ -1,21 +1,12 @@
-   const mongoose = require('mongoose');
-const Video = require('../models/Video');
-const LiveRoom = require('../models/LiveRoom');
-const { createVideo, listPublishedVideos, findVideoById: findMemoryVideoById } = require('../services/videoStore');
+const prisma = require('../db/prisma');
+const { createVideo } = require('../services/videoStore');
 const { findById } = require('../services/userStore');
 
-const isMongoReady = () => mongoose.connection.readyState === 1 && typeof Video !== 'undefined';
-
-const normalizeVideoPayload = (video) => {
-  const id = video?._id ? video._id.toString() : video?.id;
-  const createdAt = video?.createdAt ? new Date(video.createdAt).toISOString() : undefined;
-
-  return {
-    id,
-    ...video,
-    createdAt,
-  };
-};
+const toFeedPayload = (video) => ({
+  ...video,
+  id: String(video.id),
+  createdAt: video.createdAt ? new Date(video.createdAt).toISOString() : undefined,
+});
 
 const enrichFeedVideos = async (videos, viewer) => Promise.all(videos.map(async (video) => {
   const creator = video.creatorId ? await findById(video.creatorId) : null;
@@ -45,86 +36,70 @@ const enrichFeedVideos = async (videos, viewer) => Promise.all(videos.map(async 
   };
 }));
 
-const getForYouVideos = async (viewer, before) => {
+const visibilityFilter = (viewer) => {
   const followingIds = Array.isArray(viewer?.followingIds) ? viewer.followingIds.map(String) : [];
-  const watchedVideos = Array.isArray(viewer?.watchedVideos) ? viewer.watchedVideos.map(String) : [];
   const viewerId = String(viewer?.id || '');
   if (viewerId && !followingIds.includes(viewerId)) followingIds.push(viewerId);
-  if (!isMongoReady()) {
-    const videos = await listPublishedVideos();
-    const visible = videos
-      .filter((video) => (!before || new Date(video.createdAt) < before) && (
-        video.visibility === 'public'
-        || (video.visibility === 'followers' && followingIds.includes(String(video.creatorId)))
-        || (video.visibility === 'private' && String(video.creatorId) === viewerId)
-      ))
-      .map((video) => normalizeVideoPayload(video));
-    const unseen = visible.filter((video) => !watchedVideos.includes(String(video.id)));
-    const selected = unseen.length ? unseen : (before ? [] : visible);
-    return enrichFeedVideos(selected.slice(0, 50), viewer);
-  }
+  const or = [{ visibility: 'public' }];
+  if (followingIds.length) or.push({ visibility: 'followers', creatorId: { in: followingIds } });
+  if (viewerId) or.push({ visibility: 'private', creatorId: viewerId });
+  return { status: 'published', OR: or };
+};
 
-  const visibleFilter = {
-    status: 'published',
-    $or: [{ visibility: 'public' }, { visibility: 'followers', creatorId: { $in: followingIds } }, { visibility: 'private', creatorId: viewerId }],
-    ...(before ? { createdAt: { $lt: before } } : {}),
+const getForYouVideos = async (viewer, before) => {
+  const watchedVideos = Array.isArray(viewer?.watchedVideos) ? viewer.watchedVideos.map(String) : [];
+
+  const baseWhere = {
+    ...visibilityFilter(viewer),
+    ...(before ? { createdAt: { lt: before } } : {}),
   };
-  const validWatchedIds = watchedVideos.filter((id) => mongoose.Types.ObjectId.isValid(id));
-  let videos = await Video.find({
-    ...visibleFilter,
-    ...(validWatchedIds.length ? { _id: { $nin: validWatchedIds } } : {}),
-  })
-    .sort({ createdAt: -1 })
-    .lean()
-    .limit(50);
 
-  if (!videos.length && validWatchedIds.length && !before) {
-    videos = await Video.find(visibleFilter).sort({ createdAt: -1 }).lean().limit(50);
+  let videos = await prisma.video.findMany({
+    where: {
+      ...baseWhere,
+      ...(watchedVideos.length ? { id: { notIn: watchedVideos } } : {}),
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+  });
+
+  if (!videos.length && watchedVideos.length && !before) {
+    videos = await prisma.video.findMany({
+      where: baseWhere,
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
   }
 
-  const payload = videos.map(({ _id, __v, createdAt, ...video }) => ({
-    ...video,
-    id: _id.toString(),
-    createdAt: createdAt ? new Date(createdAt).toISOString() : undefined,
-  }));
-  return enrichFeedVideos(payload, viewer);
+  return enrichFeedVideos(videos.map(toFeedPayload), viewer);
 };
 
 const getFollowingVideos = async (userId) => {
   if (!userId) return [];
 
-  if (!isMongoReady()) {
-    const videos = await listPublishedVideos();
-    return videos
-      .filter((video) => String(video.creatorId) === String(userId))
-      .sort((left, right) => new Date(right.createdAt || 0) - new Date(left.createdAt || 0))
-      .slice(0, 25)
-      .map((video) => normalizeVideoPayload(video));
-    return enrichFeedVideos(payload, viewer);
-  }
+  const videos = await prisma.video.findMany({
+    where: { status: 'published', creatorId: String(userId) },
+    orderBy: { createdAt: 'desc' },
+    take: 25,
+  });
 
-  const videos = await Video.find({ status: 'published', creatorId: userId })
-    .sort({ createdAt: -1 })
-    .lean()
-    .limit(25);
-
-  const payload = videos.map(({ _id, __v, createdAt, ...video }) => ({
-    ...video,
-    id: _id.toString(),
-    createdAt: createdAt ? new Date(createdAt).toISOString() : undefined,
-  }));
-  return enrichFeedVideos(payload, { id: userId });
+  return enrichFeedVideos(videos.map(toFeedPayload), { id: userId });
 };
 
 const getRecentLiveRooms = async () => {
-  const liveRooms = isMongoReady()
-    ? await LiveRoom.find({ status: 'live', $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }).sort({ startedAt: -1 }).lean().limit(20)
-    : [];
+  const liveRooms = await prisma.liveRoom.findMany({
+    where: {
+      status: 'live',
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+    },
+    orderBy: { startedAt: 'desc' },
+    take: 20,
+  });
 
   const mapped = await Promise.all((liveRooms || []).map(async (room) => {
     const host = room.hostId ? await findById(room.hostId) : null;
     return {
-      id: room.id || room._id?.toString?.(),
+      id: room.id,
       creatorId: room.hostId,
       creatorName: host?.name || 'Live Creator',
       title: room.title || 'Live now',
@@ -146,33 +121,13 @@ const getRecentLiveRooms = async () => {
 };
 
 const getTrendingVideos = async (viewer) => {
-  if (!isMongoReady()) {
-    const videos = await listPublishedVideos();
-    const followingIds = Array.isArray(viewer?.followingIds) ? viewer.followingIds.map(String) : [];
-    const viewerId = String(viewer?.id || '');
-    if (viewerId && !followingIds.includes(viewerId)) followingIds.push(viewerId);
-    const payload = videos
-      .filter((video) => video.visibility === 'public' || (video.visibility === 'followers' && followingIds.includes(String(video.creatorId))) || (video.visibility === 'private' && String(video.creatorId) === viewerId))
-      .sort((left, right) => (Number(right.likes || 0) + Number(right.views || 0)) - (Number(left.likes || 0) + Number(left.views || 0)))
-      .slice(0, 25)
-      .map((video) => normalizeVideoPayload(video));
-    return enrichFeedVideos(payload, viewer);
-  }
+  const videos = await prisma.video.findMany({
+    where: visibilityFilter(viewer),
+    orderBy: [{ likes: 'desc' }, { views: 'desc' }, { createdAt: 'desc' }],
+    take: 25,
+  });
 
-  const followingIds = Array.isArray(viewer?.followingIds) ? viewer.followingIds.map(String) : [];
-  const viewerId = String(viewer?.id || '');
-  if (viewerId && !followingIds.includes(viewerId)) followingIds.push(viewerId);
-  const videos = await Video.find({ status: 'published', $or: [{ visibility: 'public' }, { visibility: 'followers', creatorId: { $in: followingIds } }, { visibility: 'private', creatorId: viewerId }] })
-    .sort({ likes: -1, views: -1, createdAt: -1 })
-    .lean()
-    .limit(25);
-
-  const payload = videos.map(({ _id, __v, createdAt, ...video }) => ({
-    ...video,
-    id: _id.toString(),
-    createdAt: createdAt ? new Date(createdAt).toISOString() : undefined,
-  }));
-  return enrichFeedVideos(payload, viewer);
+  return enrichFeedVideos(videos.map(toFeedPayload), viewer);
 };
 
 const getVideoFeed = async (req, res) => {
@@ -202,32 +157,21 @@ const getVideoFeed = async (req, res) => {
         return res.json([]);
       }
 
-      if (!isMongoReady()) {
-        const videos = await listPublishedVideos();
-        const payload = videos
-          .filter((video) => followingIds.includes(String(video.creatorId)) && (
-            video.visibility === 'public'
-            || (video.visibility === 'followers' && followingIds.includes(String(video.creatorId)))
-            || (video.visibility === 'private' && String(video.creatorId) === viewerId)
-          ))
-          .sort((left, right) => new Date(right.createdAt || 0) - new Date(left.createdAt || 0))
-          .slice(0, 25)
-          .map((video) => normalizeVideoPayload(video));
-        return res.json(await enrichFeedVideos(payload, req.user));
-      }
+      const videos = await prisma.video.findMany({
+        where: {
+          status: 'published',
+          creatorId: { in: followingIds },
+          OR: [
+            { visibility: 'public' },
+            { visibility: 'followers' },
+            { visibility: 'private', creatorId: viewerId },
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+      });
 
-      const videos = await Video.find({ status: 'published', creatorId: { $in: followingIds } })
-        .sort({ createdAt: -1 })
-        .lean()
-        .limit(25);
-
-      const payload = videos.map(({ _id, __v, createdAt, ...video }) => ({
-        ...video,
-        id: _id.toString(),
-        createdAt: createdAt ? new Date(createdAt).toISOString() : undefined,
-      }));
-
-      return res.json(await enrichFeedVideos(payload, req.user));
+      return res.json(await enrichFeedVideos(videos.map(toFeedPayload), req.user));
     }
 
     const payload = await getForYouVideos(req.user, before);
@@ -240,13 +184,7 @@ const getVideoFeed = async (req, res) => {
 
 const getVideoById = async (req, res) => {
   try {
-    let video;
-    if (isMongoReady()) {
-      if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(404).json({ message: 'Video not found.' });
-      video = await Video.findById(req.params.id).lean();
-    } else {
-      video = await findMemoryVideoById(req.params.id);
-    }
+    const video = await prisma.video.findUnique({ where: { id: String(req.params.id) } });
 
     if (!video || video.status !== 'published') return res.status(404).json({ message: 'Video not found.' });
 
@@ -259,7 +197,7 @@ const getVideoById = async (req, res) => {
     if (!canView) return res.status(404).json({ message: 'Video not found.' });
 
     const creator = creatorId ? await findById(creatorId) : null;
-    const payload = normalizeVideoPayload(video);
+    const payload = toFeedPayload(video);
     const safePayload = { ...payload };
     delete safePayload.likedBy;
     if (Array.isArray(safePayload.commentThread)) {
@@ -284,51 +222,29 @@ const getVideoById = async (req, res) => {
 
 const uploadVideoPost = async (req, res) => {
   const { title, mediaUrl, thumbnailUrl, category, description, type, visibility, allowComments } = req.body || {};
-  const token = req.headers.authorization?.split('Bearer ')[1];
-
-  if (!token) {
-    return res.status(401).json({ message: 'Authentication required to upload media.' });
-  }
 
   if (!title?.trim() || !mediaUrl?.trim()) {
     return res.status(400).json({ message: 'Title and media URL are required.' });
   }
 
   try {
-    const video = isMongoReady()
-      ? await Video.create({
-          creatorId: req.user?.id,
-          title: title.trim(),
-          creatorName: req.user?.name || 'Ochi Creator',
-          category: category?.trim() || 'General',
-          description: description?.trim() || '',
-          mediaUrl: mediaUrl.trim(),
-          thumbnailUrl: thumbnailUrl?.trim() || mediaUrl.trim(),
-          type: type === 'photo' ? 'photo' : 'video',
-          visibility: ['public', 'followers', 'private'].includes(visibility) ? visibility : 'public',
-          allowComments: allowComments !== false,
-          views: 0,
-          likes: 0,
-          comments: 0,
-          status: 'published',
-        })
-      : await createVideo({
-          creatorId: req.user?.id,
-          title: title.trim(),
-          creatorName: req.user?.name || 'Ochi Creator',
-          category: category?.trim() || 'General',
-          description: description?.trim() || '',
-          mediaUrl: mediaUrl.trim(),
-          thumbnailUrl: thumbnailUrl?.trim() || mediaUrl.trim(),
-          type: type === 'photo' ? 'photo' : 'video',
-          visibility: ['public', 'followers', 'private'].includes(visibility) ? visibility : 'public',
-          allowComments: allowComments !== false,
-          views: 0,
-          likes: 0,
-          comments: 0,
-          status: 'published',
-          createdAt: new Date(),
-        });
+    const video = await createVideo({
+      creatorId: req.user?.id,
+      title: title.trim(),
+      creatorName: req.user?.name || 'Ochi Creator',
+      category: category?.trim() || 'General',
+      description: description?.trim() || '',
+      mediaUrl: mediaUrl.trim(),
+      thumbnailUrl: thumbnailUrl?.trim() || mediaUrl.trim(),
+      type: type === 'photo' ? 'photo' : 'video',
+      visibility: ['public', 'followers', 'private'].includes(visibility) ? visibility : 'public',
+      allowComments: allowComments !== false,
+      views: 0,
+      likes: 0,
+      comments: 0,
+      status: 'published',
+      createdAt: new Date(),
+    });
 
     return res.status(201).json({ message: 'Media uploaded successfully.', upload: video });
   } catch (error) {

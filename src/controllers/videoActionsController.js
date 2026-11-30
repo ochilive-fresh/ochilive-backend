@@ -1,25 +1,12 @@
-const mongoose = require('mongoose');
-const Video = require('../models/Video');
-const Reshare = require('../models/Reshare');
+const { randomUUID } = require('crypto');
+const prisma = require('../db/prisma');
 const { toggleSavedVideo, getSavedVideoIds } = require('../services/savedStore');
-const { findVideoById: findMemoryVideoById, deleteVideoById: deleteMemoryVideoById, updateLikeState, addCommentToVideo, updateVideoCaption } = require('../services/videoStore');
+const { findVideoById, deleteVideoById, updateLikeState, addCommentToVideo, updateVideoCaption } = require('../services/videoStore');
 const { createNotification } = require('../services/notificationStore');
 const { recordVideoWatch: persistVideoWatch } = require('../services/userStore');
 
-const isMongoReady = () => mongoose.connection.readyState === 1 && typeof Video !== 'undefined';
-
-const findVideoById = async (id) => {
-  if (!isMongoReady()) {
-    const video = await findMemoryVideoById(id);
-    if (!video) {
-      const error = new Error('Video not found');
-      error.status = 404;
-      throw error;
-    }
-    return video;
-  }
-
-  const video = await Video.findById(id).lean();
+const findVideoOr404 = async (id) => {
+  const video = await findVideoById(id);
   if (!video) {
     const error = new Error('Video not found');
     error.status = 404;
@@ -53,18 +40,16 @@ const formatVideo = (video) => ({
 
 const incrementViews = async (req, res) => {
   try {
-    if (!isMongoReady()) {
-      const video = await findMemoryVideoById(req.params.id);
-      if (!video) return res.status(404).json({ message: 'Video not found.' });
-      video.views = Number(video.views || 0) + 1;
+    try {
+      const video = await prisma.video.update({
+        where: { id: String(req.params.id) },
+        data: { views: { increment: 1 } },
+      });
       return res.json(formatVideo(video));
+    } catch (error) {
+      if (error.code === 'P2025') return res.status(404).json({ message: 'Video not found.' });
+      throw error;
     }
-
-    const video = await Video.findByIdAndUpdate(req.params.id, { $inc: { views: 1 } }, { new: true }).lean();
-    if (!video) {
-      return res.status(404).json({ message: 'Video not found.' });
-    }
-    return res.json(formatVideo(video));
   } catch (error) {
     console.error('incrementViews error:', error.message);
     return res.status(500).json({ message: 'Unable to update view count.' });
@@ -74,11 +59,7 @@ const incrementViews = async (req, res) => {
 const recordVideoWatch = async (req, res) => {
   try {
     const videoId = String(req.params.id || '');
-    if (isMongoReady() && !mongoose.Types.ObjectId.isValid(videoId)) {
-      return res.status(404).json({ message: 'Video not found.' });
-    }
-
-    const video = await findVideoById(videoId);
+    const video = await findVideoOr404(videoId);
     const viewerId = String(req.user?.id || '');
     const followingIds = Array.isArray(req.user?.followingIds) ? req.user.followingIds.map(String) : [];
     const creatorId = String(video.creatorId || '');
@@ -107,24 +88,14 @@ const recordVideoWatch = async (req, res) => {
 const deleteVideoPost = async (req, res) => {
   try {
     const videoId = String(req.params.id || '');
-    let video;
-    if (isMongoReady()) {
-      if (!mongoose.Types.ObjectId.isValid(videoId)) return res.status(404).json({ message: 'Post not found.' });
-      video = await Video.findById(videoId).lean();
-    } else {
-      video = await findMemoryVideoById(videoId);
-    }
+    const video = await findVideoById(videoId);
     if (!video) return res.status(404).json({ message: 'Post not found.' });
     if (String(video.creatorId || '') !== String(req.user.id || '')) {
       return res.status(403).json({ message: 'You can only delete posts you created.' });
     }
 
-    if (isMongoReady()) {
-      await Video.findByIdAndDelete(videoId);
-      await Reshare.deleteMany({ postId: videoId });
-    } else {
-      await deleteMemoryVideoById(videoId);
-    }
+    await deleteVideoById(videoId);
+    await prisma.reshare.deleteMany({ where: { postId: videoId } });
     return res.json({ deleted: true, id: videoId, message: 'Post deleted.' });
   } catch (error) {
     console.error('deleteVideoPost error:', error.message);
@@ -135,13 +106,7 @@ const deleteVideoPost = async (req, res) => {
 const updateVideoPost = async (req, res) => {
   try {
     const videoId = String(req.params.id || '');
-    let video;
-    if (isMongoReady()) {
-      if (!mongoose.Types.ObjectId.isValid(videoId)) return res.status(404).json({ message: 'Post not found.' });
-      video = await Video.findById(videoId).lean();
-    } else {
-      video = await findMemoryVideoById(videoId);
-    }
+    const video = await findVideoById(videoId);
     if (!video) return res.status(404).json({ message: 'Post not found.' });
     if (String(video.creatorId || '') !== String(req.user.id || '')) {
       return res.status(403).json({ message: 'You can only edit posts you created.' });
@@ -149,12 +114,8 @@ const updateVideoPost = async (req, res) => {
     const caption = String(req.body.caption ?? req.body.description ?? '').trim();
     if (caption.length > 500) return res.status(400).json({ message: 'Caption must be 500 characters or fewer.' });
 
-    if (isMongoReady()) {
-      video = await Video.findByIdAndUpdate(videoId, { $set: { description: caption, title: caption || 'New clip' } }, { new: true }).lean();
-    } else {
-      video = await updateVideoCaption(videoId, caption);
-    }
-    return res.json({ updated: true, post: formatVideo(video), message: 'Caption updated.' });
+    const updated = await updateVideoCaption(videoId, caption);
+    return res.json({ updated: true, post: formatVideo(updated), message: 'Caption updated.' });
   } catch (error) {
     console.error('updateVideoPost error:', error.message);
     return res.status(500).json({ message: 'Unable to update this post.' });
@@ -163,44 +124,16 @@ const updateVideoPost = async (req, res) => {
 
 const likeVideo = async (req, res) => {
   try {
-    if (!isMongoReady()) {
-      const video = await findMemoryVideoById(req.params.id);
-      if (!video) {
-        return res.status(404).json({ message: 'Video not found.' });
-      }
-
-      const updated = await updateLikeState(req.params.id, req.user.id);
-      if (updated.liked) {
-        await createNotification({ recipientId: updated.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'like', videoId: updated.id, videoTitle: updated.title });
-      }
-      return res.json({ ...formatVideo(updated), liked: updated.liked, message: updated.liked ? 'Video liked.' : 'Like removed.' });
-    }
-
-    const video = await Video.findById(req.params.id).lean();
-    if (!video) {
-      return res.status(404).json({ message: 'Video not found.' });
-    }
-
-    const alreadyLiked = Array.isArray(video.likedBy) && video.likedBy.map(String).includes(String(req.user.id));
-    const userId = String(req.user.id);
-    const update = alreadyLiked
-      ? { $pull: { likedBy: userId }, $inc: { likes: -1 } }
-      : { $addToSet: { likedBy: userId }, $inc: { likes: 1 } };
-    const updateFilter = alreadyLiked
-      ? { _id: req.params.id, likedBy: userId }
-      : { _id: req.params.id, likedBy: { $ne: userId } };
-    let updated = await Video.findOneAndUpdate(updateFilter, update, { new: true }).lean();
-    const changed = Boolean(updated);
-    if (!updated) updated = await Video.findById(req.params.id).lean();
+    const video = await findVideoOr404(req.params.id);
+    const updated = await updateLikeState(video.id || video._id, req.user.id);
     if (!updated) return res.status(404).json({ message: 'Video not found.' });
-    updated.likes = Math.max(0, Number(updated.likes || 0));
-    const liked = Array.isArray(updated.likedBy) && updated.likedBy.map(String).includes(userId);
-    if (changed && liked && !alreadyLiked) {
-      await createNotification({ recipientId: updated.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'like', videoId: updated._id.toString(), videoTitle: updated.title });
-    }
 
-    return res.json({ ...formatVideo(updated), liked, message: liked ? 'Video liked.' : 'Like removed.' });
+    if (updated.liked) {
+      await createNotification({ recipientId: updated.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'like', videoId: updated.id, videoTitle: updated.title });
+    }
+    return res.json({ ...formatVideo(updated), liked: updated.liked, message: updated.liked ? 'Video liked.' : 'Like removed.' });
   } catch (error) {
+    if (error.status === 404) return res.status(404).json({ message: 'Video not found.' });
     console.error('likeVideo error:', error.message);
     return res.status(500).json({ message: 'Unable to like the video.' });
   }
@@ -214,54 +147,21 @@ const commentOnVideo = async (req, res) => {
   }
 
   try {
-    if (!isMongoReady()) {
-      const video = await findMemoryVideoById(req.params.id);
-      if (!video) {
-        return res.status(404).json({ message: 'Video not found.' });
-      }
-      if (video.allowComments === false) {
-        return res.status(403).json({ message: 'Comments are disabled for this post.' });
-      }
-      const parent = parentCommentId
-        ? video.commentThread?.find((entry) => String(entry.commentId || entry._id) === String(parentCommentId) && !entry.parentCommentId)
-        : null;
-      if (parentCommentId && !parent) return res.status(404).json({ message: 'The comment you are replying to could not be found.' });
-
-      const entry = {
-        commentId: new mongoose.Types.ObjectId().toString(),
-        parentCommentId: parent?.commentId || parent?._id?.toString?.() || null,
-        userId: req.user.id,
-        userName: req.user.name || req.user.username || 'Creator',
-        text: cleanedComment,
-        createdAt: new Date(),
-      };
-
-      const updated = await addCommentToVideo(req.params.id, entry);
-      await createNotification({ recipientId: updated.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'comment', videoId: updated.id, videoTitle: updated.title, comment: cleanedComment });
-      return res.status(201).json({
-        message: 'Comment created successfully.',
-        comment: entry,
-        video: formatVideo(updated),
-      });
-    }
-
-    const video = await Video.findById(req.params.id);
-    if (!video) {
-      return res.status(404).json({ message: 'Video not found.' });
-    }
+    const video = await findVideoOr404(req.params.id);
     if (video.allowComments === false) {
       return res.status(403).json({ message: 'Comments are disabled for this post.' });
     }
 
+    const thread = Array.isArray(video.commentThread) ? video.commentThread : [];
     const parent = parentCommentId
-      ? video.commentThread.find((entry) => String(entry.commentId || entry._id) === String(parentCommentId) && !entry.parentCommentId)
+      ? thread.find((entry) => String(entry.commentId || entry._id) === String(parentCommentId) && !entry.parentCommentId)
       : null;
     if (parentCommentId && !parent) {
       return res.status(404).json({ message: 'The comment you are replying to could not be found.' });
     }
 
     const commentEntry = {
-      commentId: new mongoose.Types.ObjectId().toString(),
+      commentId: randomUUID(),
       parentCommentId: parent?.commentId || parent?._id?.toString?.() || null,
       userId: req.user.id,
       userName: req.user.name || req.user.username || 'Creator',
@@ -269,18 +169,16 @@ const commentOnVideo = async (req, res) => {
       createdAt: new Date(),
     };
 
-    video.commentThread = Array.isArray(video.commentThread) ? video.commentThread : [];
-    video.commentThread.push(commentEntry);
-    video.comments = Number(video.comments || 0) + 1;
-    await video.save();
-    await createNotification({ recipientId: video.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'comment', videoId: video._id.toString(), videoTitle: video.title, comment: cleanedComment });
+    const updated = await addCommentToVideo(video.id || video._id, commentEntry);
+    await createNotification({ recipientId: updated.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'comment', videoId: updated.id || updated._id?.toString?.(), videoTitle: updated.title, comment: cleanedComment });
 
     return res.status(201).json({
       message: 'Comment created successfully.',
       comment: commentEntry,
-      video: formatVideo(video),
+      video: formatVideo(updated),
     });
   } catch (error) {
+    if (error.status === 404) return res.status(404).json({ message: 'Video not found.' });
     console.error('commentOnVideo error:', error.message);
     return res.status(500).json({ message: 'Unable to comment on the video.' });
   }
@@ -288,17 +186,18 @@ const commentOnVideo = async (req, res) => {
 
 const reshareVideo = async (req, res) => {
   try {
-    const video = await findVideoById(req.params.id);
-    const created = await Reshare.findOneAndUpdate(
-      { userId: req.user.id, postId: video._id.toString() },
-      { userId: req.user.id, postId: video._id.toString() },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-    await createNotification({ recipientId: video.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'reshare', videoId: video._id.toString(), videoTitle: video.title });
+    const video = await findVideoOr404(req.params.id);
+    const postId = String(video.id || video._id);
+    await prisma.reshare.upsert({
+      where: { userId_postId: { userId: String(req.user.id), postId } },
+      update: {},
+      create: { userId: String(req.user.id), postId },
+    });
+    await createNotification({ recipientId: video.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'reshare', videoId: postId, videoTitle: video.title });
 
     return res.json({
       message: 'Post reshared.',
-      reshared: Boolean(created),
+      reshared: true,
       video: formatVideo(video),
     });
   } catch (error) {
@@ -308,8 +207,8 @@ const reshareVideo = async (req, res) => {
 
 const toggleSaveVideo = async (req, res) => {
   try {
-    const video = await findVideoById(req.params.id);
-    const result = await toggleSavedVideo(req.user.token, req.params.id);
+    const video = await findVideoOr404(req.params.id);
+    const result = await toggleSavedVideo(req.user.id, req.params.id);
     if (result.saved) await createNotification({ recipientId: video.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'save', videoId: video.id || video._id?.toString(), videoTitle: video.title });
     return res.json({ ...result, video: formatVideo(video) });
   } catch (error) {
@@ -319,8 +218,10 @@ const toggleSaveVideo = async (req, res) => {
 
 const getSavedVideos = async (req, res) => {
   try {
-    const ids = await getSavedVideoIds(req.user.token);
-    const videos = await Video.find({ _id: { $in: ids }, status: 'published' }).lean();
+    const ids = await getSavedVideoIds(req.user.id);
+    const videos = await prisma.video.findMany({
+      where: { id: { in: ids.map(String) }, status: 'published' },
+    });
     return res.json(videos.map(formatVideo));
   } catch (error) {
     console.error('getSavedVideos error:', error.message);

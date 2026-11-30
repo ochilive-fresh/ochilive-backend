@@ -1,31 +1,16 @@
-const mongoose = require('mongoose');
-const ComedianRating = require('../models/ComedianRating');
+const prisma = require('../db/prisma');
 
-const memoryRatings = [];
-const isMongoReady = () => mongoose.connection.readyState === 1;
+const getRatingsForComedian = async (comedianId) => prisma.comedianRating.findMany({
+  where: { comedianId: String(comedianId) },
+});
 
-const getRatingsForComedian = async (comedianId) => {
-  if (!isMongoReady()) return memoryRatings.filter((rating) => rating.comedianId === comedianId);
-  try {
-    return await ComedianRating.find({ comedianId }).lean();
-  } catch (error) {
-    return memoryRatings.filter((rating) => rating.comedianId === comedianId);
-  }
-};
-
-const upsertRating = async (comedianId, raterId, score) => {
-  if (!isMongoReady()) {
-    const existing = memoryRatings.find((rating) => rating.comedianId === comedianId && rating.raterId === raterId);
-    if (existing) existing.score = score;
-    else memoryRatings.push({ id: `rating_${Date.now()}`, comedianId, raterId, score, createdAt: new Date(), updatedAt: new Date() });
-    return;
-  }
-  await ComedianRating.findOneAndUpdate(
-    { comedianId, raterId },
-    { $set: { score } },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
-  );
-};
+const upsertRating = async (comedianId, raterId, score) => prisma.comedianRating.upsert({
+  where: {
+    comedianId_raterId: { comedianId: String(comedianId), raterId: String(raterId) },
+  },
+  update: { score: Number(score) },
+  create: { comedianId: String(comedianId), raterId: String(raterId), score: Number(score) },
+});
 
 const summarizeRatings = async (comedianId) => {
   const ratings = await getRatingsForComedian(comedianId);
@@ -34,4 +19,4 @@ const summarizeRatings = async (comedianId) => {
   return { rating, ratingCount };
 };
 
-module.exports = { getRatingsForComedian, upsertRating, summarizeRatings, memoryRatings };
+module.exports = { getRatingsForComedian, upsertRating, summarizeRatings };

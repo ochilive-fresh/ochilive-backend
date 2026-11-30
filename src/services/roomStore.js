@@ -1,15 +1,12 @@
-const mongoose = require('mongoose');
-const RoomPost = require('../models/RoomPost');
+const prisma = require('../db/prisma');
 
-const memoryPosts = [];
 const ads = [
   { id: 'ochi-ad-1', name: 'Bazaart', title: 'Create better moments', description: 'Discover tools made for creators.', logoText: 'B', accent: '#c5e84c', ctaText: 'Explore', ctaUrl: 'https://www.bazaart.com/' },
   { id: 'ochi-ad-2', name: 'Ochi Community', title: 'Back the funniest voice', description: 'Join this week’s room challenge.', logoText: 'O', accent: '#c5e84c', ctaText: 'Explore rooms', ctaUrl: '/rooms' },
 ];
 
-const isMongoReady = () => mongoose.connection.readyState === 1;
 const normalize = (post) => ({
-  id: post._id?.toString?.() || post.id,
+  id: post.id,
   roomKey: post.roomKey,
   creatorId: post.creatorId,
   creatorName: post.creatorName,
@@ -26,67 +23,57 @@ const normalize = (post) => ({
 });
 
 const listRoomPosts = async (roomKey) => {
-  if (isMongoReady()) {
-    const posts = await RoomPost.find({ roomKey }).sort({ createdAt: -1 }).lean();
-    return posts.map(normalize);
-  }
-  return memoryPosts.filter((post) => post.roomKey === roomKey).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).map(normalize);
+  const posts = await prisma.roomPost.findMany({
+    where: { roomKey: String(roomKey) },
+    orderBy: { createdAt: 'desc' },
+  });
+  return posts.map(normalize);
 };
 
 const createRoomPost = async (payload) => {
-  if (isMongoReady()) {
-    const post = await RoomPost.create(payload);
-    return normalize(post.toObject());
-  }
-  const post = { ...payload, id: `room_post_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, likes: 0, likedBy: [], comments: [], createdAt: payload.createdAt || new Date() };
-  memoryPosts.push(post);
+  const post = await prisma.roomPost.create({
+    data: {
+      roomKey: String(payload.roomKey),
+      creatorId: String(payload.creatorId),
+      creatorName: String(payload.creatorName || ''),
+      creatorUsername: String(payload.creatorUsername || ''),
+      creatorProfilePictureUrl: String(payload.creatorProfilePictureUrl || ''),
+      text: String(payload.text || ''),
+      mediaUrl: String(payload.mediaUrl || ''),
+      thumbnailUrl: String(payload.thumbnailUrl || ''),
+      mediaType: String(payload.mediaType || 'text'),
+      ...(payload.createdAt ? { createdAt: new Date(payload.createdAt) } : {}),
+    },
+  });
   return normalize(post);
 };
 
 const findRoomPost = async (id) => {
-  if (isMongoReady()) {
-    const post = await RoomPost.findById(id).lean();
-    return post ? normalize(post) : null;
-  }
-  const post = memoryPosts.find((item) => item.id === id);
+  const post = await prisma.roomPost.findUnique({ where: { id: String(id) } });
   return post ? normalize(post) : null;
 };
 
 const toggleRoomLike = async (id, userId) => {
-  if (isMongoReady()) {
-    const post = await RoomPost.findById(id);
-    if (!post) return null;
-    const liked = post.likedBy.map(String).includes(String(userId));
-    if (liked) {
-      post.likedBy = post.likedBy.filter((value) => String(value) !== String(userId));
-      post.likes = Math.max(0, post.likes - 1);
-    } else {
-      post.likedBy.push(String(userId));
-      post.likes += 1;
-    }
-    await post.save();
-    return normalize(post.toObject());
-  }
-  const post = memoryPosts.find((item) => item.id === id);
+  const post = await prisma.roomPost.findUnique({ where: { id: String(id) } });
   if (!post) return null;
-  const liked = post.likedBy.map(String).includes(String(userId));
-  post.likedBy = liked ? post.likedBy.filter((value) => String(value) !== String(userId)) : [...post.likedBy, String(userId)];
-  post.likes = Math.max(0, Number(post.likes || 0) + (liked ? -1 : 1));
-  return normalize(post);
+  const liked = (post.likedBy || []).map(String).includes(String(userId));
+  const likedBy = liked
+    ? post.likedBy.filter((value) => String(value) !== String(userId))
+    : [...(post.likedBy || []), String(userId)];
+  const updated = await prisma.roomPost.update({
+    where: { id: String(id) },
+    data: { likedBy, likes: Math.max(0, Number(post.likes || 0) + (liked ? -1 : 1)) },
+  });
+  return normalize(updated);
 };
 
 const addRoomComment = async (id, comment) => {
-  if (isMongoReady()) {
-    const post = await RoomPost.findById(id);
-    if (!post) return null;
-    post.comments.push(comment);
-    await post.save();
-    return normalize(post.toObject());
-  }
-  const post = memoryPosts.find((item) => item.id === id);
+  const post = await prisma.roomPost.findUnique({ where: { id: String(id) } });
   if (!post) return null;
-  post.comments.push({ ...comment, id: `comment_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, createdAt: new Date() });
-  return normalize(post);
+  const entry = { ...comment, id: `comment_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, createdAt: new Date().toISOString() };
+  const comments = [...(Array.isArray(post.comments) ? post.comments : []), entry];
+  const updated = await prisma.roomPost.update({ where: { id: String(id) }, data: { comments } });
+  return normalize(updated);
 };
 
 const getTopRoomPosts = async (roomKey, startAt, endAt) => {
@@ -101,7 +88,9 @@ const getTopRoomPosts = async (roomKey, startAt, endAt) => {
       || new Date(left.createdAt) - new Date(right.createdAt))
     .slice(0, 20);
 };
+
 const getRoomAds = () => ads;
+
 const getFeedVideoAd = () => {
   const mediaUrl = String(process.env.OCHI_FEED_AD_VIDEO_URL || '').trim();
   return {
@@ -115,6 +104,7 @@ const getFeedVideoAd = () => {
     mediaUrl,
   };
 };
-const clearRoomStore = () => memoryPosts.splice(0, memoryPosts.length);
+
+const clearRoomStore = async () => prisma.roomPost.deleteMany({});
 
 module.exports = { listRoomPosts, createRoomPost, findRoomPost, toggleRoomLike, addRoomComment, getTopRoomPosts, getRoomAds, getFeedVideoAd, clearRoomStore };

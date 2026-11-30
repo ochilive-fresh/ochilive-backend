@@ -2,10 +2,9 @@ process.env.NODE_ENV = 'test';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const User = require('../src/models/User');
-const Conversation = require('../src/models/Conversation');
-const Message = require('../src/models/Message');
-const { sendMessage } = require('../src/controllers/messageController');
+const { sendMessage, getConversations } = require('../src/controllers/messageController');
+const { createUser } = require('../src/services/userStore');
+const prisma = require('../src/db/prisma');
 
 const makeResponse = () => ({
   statusCode: 200,
@@ -20,24 +19,22 @@ const makeResponse = () => ({
   },
 });
 
-test('sendMessage looks up and persists the requested receiver', async () => {
-  const originalFindOne = User.findOne;
-  const originalConversationFindOne = Conversation.findOne;
-  const originalConversationSave = Conversation.prototype.save;
-  const originalMessageSave = Message.prototype.save;
-  const sender = { id: 'sender-id', name: 'Sender', username: 'sender', accountType: 'creator', followingIds: [] };
-  const receiver = { id: 'receiver-id', name: 'Receiver', username: 'receiver', accountType: 'creator', followingIds: [] };
-  let savedMessage;
-
-  User.findOne = async ({ id }) => id === sender.id ? sender : id === receiver.id ? receiver : null;
-  Conversation.findOne = async () => null;
-  Conversation.prototype.save = async function saveConversation() { return this; };
-  Message.prototype.save = async function saveMessage() {
-    savedMessage = this;
-    this._id = 'message-id';
-    return this;
+test('sendMessage persists the requested receiver and lists the request', async () => {
+  const suffix = `${Date.now()}-${Math.round(Math.random() * 9999)}`;
+  const sender = {
+    id: `msg-sender-${suffix}`,
+    name: 'Sender', username: `sender_${suffix}`, email: `sender-${suffix}@example.com`,
+    password: 'x', accountType: 'creator', followingIds: [],
   };
+  const receiver = {
+    id: `msg-receiver-${suffix}`,
+    name: 'Receiver', username: `receiver_${suffix}`, email: `receiver-${suffix}@example.com`,
+    password: 'x', accountType: 'creator', followingIds: [],
+  };
+  await createUser(sender);
+  await createUser(receiver);
 
+  let conversationId = '';
   try {
     const response = makeResponse();
     await sendMessage({
@@ -47,11 +44,21 @@ test('sendMessage looks up and persists the requested receiver', async () => {
 
     assert.equal(response.statusCode, 201);
     assert.equal(response.body.data.inbox, 'requests');
-    assert.equal(savedMessage.receiverId, receiver.id);
+    conversationId = response.body.data.conversationId;
+
+    const stored = await prisma.message.findFirst({ where: { receiverId: receiver.id } });
+    assert.equal(stored.text, 'Hello there.');
+    assert.equal(stored.conversationId, response.body.data.conversationId);
+
+    const inbox = makeResponse();
+    await getConversations({ user: { id: receiver.id }, query: { tab: 'requests' } }, inbox);
+    assert.equal(inbox.statusCode, 200);
+    const found = inbox.body.data.find((item) => item.conversationId === response.body.data.conversationId);
+    assert.ok(found, 'receiver should see the message request');
+    assert.equal(found.inboxType, 'requests');
   } finally {
-    User.findOne = originalFindOne;
-    Conversation.findOne = originalConversationFindOne;
-    Conversation.prototype.save = originalConversationSave;
-    Message.prototype.save = originalMessageSave;
+    await prisma.message.deleteMany({ where: { OR: [{ senderId: sender.id }, { receiverId: receiver.id }] } });
+    await prisma.conversation.deleteMany({ where: { conversationId } });
+    await prisma.user.deleteMany({ where: { id: { in: [sender.id, receiver.id] } } });
   }
 });

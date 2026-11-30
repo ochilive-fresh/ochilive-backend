@@ -10,6 +10,15 @@ const createUserId = () => `user_${crypto.randomUUID()}`;
 const googleStates = new Map();
 const googleHandoffs = new Map();
 
+const getAdminEmails = () => new Set(
+  String(process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean),
+);
+
+const resolveRole = (email) => (getAdminEmails().has(String(email || '').toLowerCase()) ? 'admin' : 'user');
+
 const getFrontendUrl = () => String(process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
 const getGoogleRedirectUri = () => String(process.env.GOOGLE_REDIRECT_URI || `${process.env.BACKEND_PUBLIC_URL || 'http://localhost:5000'}/api/auth/google/callback`).replace(/\/$/, '');
 const getCookie = (req, name) => String(req.headers.cookie || '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1);
@@ -46,9 +55,11 @@ const createGoogleAccount = async ({ name, email, picture }) => {
     profilePictureUrl: String(picture || '').trim(),
     bio: '',
     accountType: 'creator',
+    role: resolveRole(normalizedEmail),
     comedyProfile: {},
     followerIds: [],
     followingIds: [],
+    createdAt: new Date(),
   };
 
   await createUser(newUser);
@@ -112,9 +123,11 @@ exports.registerUser = async (req, res) => {
     profilePictureUrl: '',
     bio: '',
     accountType: 'creator',
+    role: resolveRole(normalizedEmail),
     comedyProfile: {},
     followerIds: [],
     followingIds: [],
+    createdAt: new Date(),
   };
 
   try {
@@ -122,7 +135,7 @@ exports.registerUser = async (req, res) => {
   } catch (error) {
     if (error.code === 11000) return res.status(409).json({ message: 'That username was just taken. Please choose another one.' });
     console.error('Unable to create account:', error.message);
-    if (process.env.MONGO_URI && process.env.NODE_ENV !== 'test') return res.status(503).json({ message: 'Account storage is unavailable right now. Please try again shortly.' });
+    if (process.env.DATABASE_URL && process.env.NODE_ENV !== 'test') return res.status(503).json({ message: 'Account storage is unavailable right now. Please try again shortly.' });
     return res.status(500).json({ message: 'Unable to create your account right now.' });
   }
 
@@ -312,9 +325,19 @@ exports.loginUser = async (req, res) => {
     return res.status(401).json({ message: 'Invalid email or password.' });
   }
 
+  if (existingUser.status === 'suspended') {
+    return res.status(403).json({ code: 'ACCOUNT_SUSPENDED', message: 'This account has been suspended. Please contact support.' });
+  }
+
+  let sessionUser = existingUser;
+  if (resolveRole(existingUser.email) === 'admin' && existingUser.role !== 'admin') {
+    const promoted = await updateById(existingUser.id, { role: 'admin' });
+    sessionUser = promoted ? { ...existingUser, ...promoted } : { ...existingUser, role: 'admin' };
+  }
+
   res.status(200).json({
     message: 'Login successful.',
-    token: createToken(existingUser),
-    user: sanitizeUser(existingUser),
+    token: createToken(sessionUser),
+    user: sanitizeUser(sessionUser),
   });
 };

@@ -6,9 +6,10 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node --test"
+    "test": "node scripts/test-db-reset.js && node --test --test-concurrency=1"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.3",
     "cloudinary": "^2.5.1",
     "cors": "^2.8.5",
     "dotenv": "^16.0.0",
@@ -17,10 +18,13 @@
     "mongoose": "^7.0.0",
     "multer": "^2.0.2",
     "nodemailer": "^7.0.1",
+    "pg": "^8.23.1",
     "socket.io": "^4.8.3"
   },
   "devDependencies": {
-    "nodemon": "^2.0.22"
+    "embedded-postgres": "^19.0.0-beta.20",
+    "nodemon": "^2.0.22",
+    "prisma": "^6.19.3"
   },
   "author": "",
   "license": "MIT"

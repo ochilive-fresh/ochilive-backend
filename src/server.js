@@ -7,6 +7,7 @@ const { verifyToken } = require('./utils/auth');
 const { findById } = require('./services/userStore');
 const { setRealtimeServer } = require('./services/realtime');
 const connectDB = require('./config/db');
+const prisma = require('./db/prisma');
 const apiRoutes = require('./routes');
 
 const app = express();
@@ -187,6 +188,18 @@ io.on('connection', (socket) => {
   });
 });
 
+const DB_KEEPALIVE_MS = 4 * 60 * 1000;
+
+const startDbKeepAlive = () => {
+  if (!process.env.DATABASE_URL) return;
+  const timer = setInterval(() => {
+    prisma.$queryRaw`SELECT 1`.catch((error) => {
+      console.warn('DB keep-alive ping failed:', error.message);
+    });
+  }, DB_KEEPALIVE_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+};
+
 const startServer = (port) => {
   server.listen(port, '0.0.0.0', () => {
     console.log(`Server listening on port ${port}`);
@@ -203,10 +216,11 @@ const startServer = (port) => {
 
 if (require.main === module && process.env.NODE_ENV !== 'test') {
   connectDB().then((connected) => {
-    if (process.env.MONGO_URI && !connected) {
-      console.error('Server startup aborted because the configured MongoDB database is unavailable.');
+    if (process.env.DATABASE_URL && !connected) {
+      console.error('Server startup aborted because the configured PostgreSQL database is unavailable.');
       process.exit(1);
     }
+    startDbKeepAlive();
     startServer(PORT);
   });
 }

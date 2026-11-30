@@ -1,15 +1,9 @@
-const mongoose = require('mongoose');
-const User = require('../models/User');
-const Video = require('../models/Video');
-const Reshare = require('../models/Reshare');
+const prisma = require('../db/prisma');
 const { findById, findByUsername, findManyByIds, searchUsers, updateById, updateRelationships, usernameExists } = require('../services/userStore');
-const { listVideosByCreator } = require('../services/videoStore');
 const { getUsernameValidation, normalizeUsername } = require('../utils/usernamePolicy');
 const { createNotification } = require('../services/notificationStore');
 const { getComedianAccess } = require('../config/comedianLevels');
 const { summarizeRatings, upsertRating } = require('../services/ratingStore');
-
-const isMongoReady = () => mongoose.connection.readyState === 1 && typeof Video !== 'undefined';
 
 const getWelcomeStatus = async (req, res) => {
   const user = await findById(req.user.id);
@@ -58,38 +52,22 @@ const getProfile = async (req, res) => {
   const isOwnProfile = viewerId === String(user.id);
   const canSeeFollowersPosts = isOwnProfile || (Array.isArray(req.user?.followingIds) && req.user.followingIds.map(String).includes(String(user.id)));
   const payload = profilePayload(user, viewerId);
-  if (isMongoReady()) {
-    const visibility = canSeeFollowersPosts ? ['public', 'followers'] : ['public'];
-    if (isOwnProfile) visibility.push('private');
-    const statuses = isOwnProfile ? ['published', 'queued'] : ['published'];
-    payload.stats.posts = await Video.countDocuments({ creatorId: user.id, status: { $in: statuses }, visibility: { $in: visibility } });
-    if (isOwnProfile) {
-      const insights = await Video.aggregate([
-        { $match: { creatorId: user.id, status: { $in: statuses }, visibility: { $in: visibility } } },
-        { $group: { _id: null, views: { $sum: '$views' }, likes: { $sum: '$likes' } } },
-      ]);
-      payload.stats.views = Number(insights[0]?.views || 0);
-      payload.stats.likes = Number(insights[0]?.likes || 0);
-    }
-  } else {
-    const posts = await listVideosByCreator(user.id);
-    payload.stats.posts = posts.filter((post) => {
-      const visibleStatus = post.status === 'published' || (isOwnProfile && post.status === 'queued');
-      const visibleToViewer = post.visibility === 'public'
-        || (post.visibility === 'followers' && canSeeFollowersPosts)
-        || (post.visibility === 'private' && isOwnProfile);
-      return visibleStatus && visibleToViewer;
-    }).length;
-    if (isOwnProfile) {
-      const visiblePosts = posts.filter((post) => {
-        const visibleStatus = post.status === 'published' || post.status === 'queued';
-        const visibleToViewer = post.visibility === 'public' || post.visibility === 'followers' || post.visibility === 'private';
-        return visibleStatus && visibleToViewer;
-      });
-      payload.stats.views = visiblePosts.reduce((total, post) => total + Number(post.views || 0), 0);
-      payload.stats.likes = visiblePosts.reduce((total, post) => total + Number(post.likes || 0), 0);
-    }
+
+  const visibility = canSeeFollowersPosts ? ['public', 'followers'] : ['public'];
+  if (isOwnProfile) visibility.push('private');
+  const statuses = isOwnProfile ? ['published', 'queued'] : ['published'];
+  const statsWhere = { creatorId: user.id, status: { in: statuses }, visibility: { in: visibility } };
+
+  payload.stats.posts = await prisma.video.count({ where: statsWhere });
+  if (isOwnProfile) {
+    const insights = await prisma.video.aggregate({
+      where: statsWhere,
+      _sum: { views: true, likes: true },
+    });
+    payload.stats.views = Number(insights._sum?.views || 0);
+    payload.stats.likes = Number(insights._sum?.likes || 0);
   }
+
   if (user.accountType === 'comedian') {
     payload.user.comedyProfile = { ...payload.user.comedyProfile, ...(await summarizeRatings(user.id)) };
   }
@@ -159,7 +137,7 @@ const updateProfile = async (req, res) => {
     if (!updated) return res.status(404).json({ message: 'Profile not found.' });
     return res.json(profilePayload(updated, req.user.id));
   } catch (error) {
-    if (error.code === 11000) return res.status(409).json({ message: 'That username is already taken.' });
+    if (error.code === '11000' || error.code === 'P2002') return res.status(409).json({ message: 'That username is already taken.' });
     return res.status(500).json({ message: 'Unable to update profile.' });
   }
 };
@@ -208,8 +186,8 @@ const followProfile = async (req, res) => {
   if (!target) return res.status(404).json({ message: 'Profile not found.' });
   if (target.id === req.user.id) return res.status(400).json({ message: 'You cannot follow yourself.' });
   const alreadyFollowing = Array.isArray(target.followerIds) && target.followerIds.includes(req.user.id);
-  const targetFollowers = Array.from(new Set([...(target.followerIds || []), req.user.id]));
-  const viewerFollowing = Array.from(new Set([...(req.user.followingIds || []), target.id]));
+  const targetFollowers = Array.from(new Set([...(target.followerIds || []), String(req.user.id)]));
+  const viewerFollowing = Array.from(new Set([...(req.user.followingIds || []), String(target.id)]));
   const updated = await updateRelationships(target.id, { followerIds: targetFollowers });
   await updateRelationships(req.user.id, { followingIds: viewerFollowing });
   if (!alreadyFollowing) await createNotification({ recipientId: target.id, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'follow' });
@@ -291,25 +269,13 @@ const getPosts = async (req, res) => {
   if (!user) return res.status(404).json({ message: 'Profile not found.' });
   const viewerId = String(req.user?.id || '');
   const canSeeFollowersPosts = viewerId === String(user.id) || (Array.isArray(req.user?.followingIds) && req.user.followingIds.map(String).includes(String(user.id)));
-  if (!isMongoReady()) {
-    const posts = await listVideosByCreator(user.id);
-    return res.json(posts.filter((post) => {
-      const visibleStatus = post.status === 'published' || (viewerId === String(user.id) && post.status === 'queued');
-      const visibleToViewer = post.visibility === 'public'
-        || (post.visibility === 'followers' && canSeeFollowersPosts)
-        || (post.visibility === 'private' && viewerId === String(user.id));
-      return visibleStatus && visibleToViewer;
-    }).map((post) => ({
-      ...formatPost(post),
-      creatorId: user.id,
-      creatorName: user.name,
-      creatorUsername: user.username,
-    })));
-  }
   const visibility = canSeeFollowersPosts ? ['public', 'followers'] : ['public'];
   if (viewerId === String(user.id)) visibility.push('private');
   const statuses = viewerId === String(user.id) ? ['published', 'queued'] : ['published'];
-  const posts = await Video.find({ creatorId: user.id, status: { $in: statuses }, visibility: { $in: visibility } }).sort({ createdAt: -1 }).lean();
+  const posts = await prisma.video.findMany({
+    where: { creatorId: user.id, status: { in: statuses }, visibility: { in: visibility } },
+    orderBy: { createdAt: 'desc' },
+  });
   return res.json(posts.map((post) => ({
     ...formatPost(post),
     creatorId: user.id,
@@ -321,16 +287,20 @@ const getPosts = async (req, res) => {
 const getReshares = async (req, res) => {
   const user = await findByUsername(req.params.username);
   if (!user) return res.status(404).json({ message: 'Profile not found.' });
-  if (!isMongoReady()) return res.json([]);
   const viewerId = String(req.user?.id || '');
   const followingIds = Array.isArray(req.user?.followingIds) ? req.user.followingIds.map(String) : [];
   if (viewerId === String(user.id) && !followingIds.includes(viewerId)) followingIds.push(viewerId);
-  const reshares = await Reshare.find({ userId: user.id }).sort({ createdAt: -1 }).lean();
-  const postIds = reshares.map((item) => item.postId).filter((id) => mongoose.Types.ObjectId.isValid(id));
-  const posts = await Video.find({ _id: { $in: postIds }, status: 'published' }).lean();
-  const postMap = new Map(posts.map((post) => [post._id.toString(), post]));
+  const reshares = await prisma.reshare.findMany({
+    where: { userId: user.id },
+    orderBy: { createdAt: 'desc' },
+  });
+  const postIds = reshares.map((item) => String(item.postId)).filter(Boolean);
+  const posts = postIds.length
+    ? await prisma.video.findMany({ where: { id: { in: postIds }, status: 'published' } })
+    : [];
+  const postMap = new Map(posts.map((post) => [String(post.id), post]));
   const visibleReshares = reshares.flatMap((item) => {
-    const post = postMap.get(item.postId);
+    const post = postMap.get(String(item.postId));
     if (!post) return [];
     const creatorId = String(post.creatorId || '');
     const canView = post.visibility === 'public'

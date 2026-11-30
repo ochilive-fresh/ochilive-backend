@@ -1,0 +1,273 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                   String   @id
+  name                 String
+  email                String
+  username             String   @unique
+  password             String
+  profilePictureUrl    String   @default("")
+  bio                  String   @default("")
+  accountType          String   @default("creator")
+  role                 String   @default("user")
+  status               String   @default("active")
+  comedyProfile        Json     @default("{}")
+  followerIds          String[] @default([])
+  followingIds         String[] @default([])
+  watchedVideos        String[] @default([])
+  completedVideoIds    String[] @default([])
+  lastViewedVideoId    String   @default("")
+  welcomeSeenAt        DateTime?
+  payoutCurrency       String?
+  payoutBankName       String   @default("")
+  payoutAccountName    String   @default("")
+  payoutAccountLast4   String   @default("")
+  payoutRecipientCode  String   @default("")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([email])
+  @@index([createdAt])
+}
+
+model Video {
+  id            String   @id
+  creatorId     String?
+  title         String
+  creatorName   String
+  category      String   @default("General")
+  description   String   @default("")
+  mediaUrl      String
+  thumbnailUrl  String?
+  views         Int      @default(0)
+  likes         Int      @default(0)
+  comments      Int      @default(0)
+  likedBy       String[] @default([])
+  commentThread Json     @default("[]")
+  allowComments Boolean  @default(true)
+  type          String   @default("video")
+  visibility    String   @default("public")
+  status        String   @default("published")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([creatorId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model Conversation {
+  id                String   @id @default(cuid())
+  conversationId    String   @unique
+  participants      Json
+  lastMessage       String   @default("")
+  lastMessageTime   DateTime?
+  lastMessageSenderId String @default("")
+  blockedBy         String?
+  conversationType  String   @default("direct")
+  inboxTypes        Json     @default("{}")
+  isAccepted        Json     @default("{}")
+  typingIndicators  Json     @default("{}")
+  muteNotifications Json     @default("{}")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([conversationId])
+}
+
+model Message {
+  id                     String   @id @default(cuid())
+  conversationId         String
+  senderId               String
+  senderName             String   @default("")
+  senderUsername         String   @default("")
+  senderProfilePictureUrl String  @default("")
+  senderAccountType      String   @default("creator")
+  receiverId             String
+  text                   String   @default("")
+  mediaUrl               String   @default("")
+  mediaType              String   @default("")
+  mediaThumbnail         String   @default("")
+  isRead                 Boolean  @default(false)
+  readAt                 DateTime?
+  inbox                  String   @default("messages")
+  isAccepted             Boolean  @default(false)
+  reactions              Json     @default("[]")
+  isEdited               Boolean  @default(false)
+  editedAt               DateTime?
+  replyTo                String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@index([conversationId, createdAt])
+  @@index([receiverId, inbox, isRead])
+  @@index([senderId, receiverId])
+}
+
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([followerId, followingId])
+}
+
+model Reshare {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, postId])
+  @@index([userId, createdAt])
+}
+
+model Notification {
+  id                     String    @id @default(cuid())
+  recipientId            String
+  actorId                String
+  actorName              String    @default("")
+  actorUsername          String    @default("")
+  actorProfilePictureUrl String    @default("")
+  type                   String
+  videoId                String    @default("")
+  videoTitle             String    @default("")
+  comment                String    @default("")
+  readAt                 DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  @@index([recipientId, createdAt])
+  @@index([recipientId, readAt])
+}
+
+model ComedianRating {
+  id         String   @id @default(cuid())
+  comedianId String
+  raterId    String
+  score      Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([comedianId, raterId])
+}
+
+model LiveRoom {
+  id                      String    @id
+  hostId                  String
+  title                   String
+  description             String    @default("")
+  format                  String    @default("standup")
+  visibility              String    @default("public")
+  status                  String    @default("draft")
+  startedAt               DateTime?
+  endedAt                 DateTime?
+  expiresAt               DateTime?
+  maxDurationMinutes      Int?
+  ticketPublishingEnabled Boolean   @default(false)
+  pricingMode             String    @default("free")
+  viewerCount             Int       @default(0)
+  blockedParticipantIds   String[]  @default([])
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  @@index([hostId])
+  @@index([status])
+  @@index([expiresAt])
+}
+
+model RoomPost {
+  id                      String   @id @default(cuid())
+  roomKey                 String
+  creatorId               String
+  creatorName             String
+  creatorUsername         String   @default("")
+  creatorProfilePictureUrl String  @default("")
+  text                    String   @default("")
+  mediaUrl                String   @default("")
+  thumbnailUrl            String   @default("")
+  mediaType               String   @default("text")
+  likes                   Int      @default(0)
+  likedBy                 String[] @default([])
+  comments                Json     @default("[]")
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  @@index([roomKey, createdAt])
+  @@index([creatorId])
+}
+
+model RoomContestRound {
+  id              String    @id @default(cuid())
+  startAt         DateTime  @unique
+  endAt           DateTime
+  status          String    @default("active")
+  prizeAmount     Float     @default(7)
+  prizeCurrency   String    @default("USD")
+  winnerPostId    String    @default("")
+  winnerCreatorId String    @default("")
+  winnerName      String    @default("")
+  winnerRoomKey   String    @default("")
+  winnerLikes     Int       @default(0)
+  payoutStatus    String    @default("pending")
+  payoutReference String    @default("")
+  payoutCurrency  String    @default("")
+  payoutAmount    Float     @default(0)
+  payoutMessage   String    @default("")
+  completedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([status])
+  @@index([endAt])
+}
+
+model SavedVideo {
+  id        String   @id @default(cuid())
+  userId    String
+  videoId   String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, videoId])
+  @@index([userId])
+}
+
+model Wallet {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  currency          String   @default("NGN")
+  availableBalance  Float    @default(0)
+  pendingBalance    Float    @default(0)
+  lifetimeEarnings  Float    @default(0)
+  totalWithdrawn    Float    @default(0)
+  platformCommission Float   @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+model WalletTransaction {
+  id          String   @id @default(cuid())
+  userId      String
+  reference   String
+  type        String
+  amount      Float
+  currency    String
+  status      String   @default("pending")
+  source      String   @default("")
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, reference])
+  @@index([userId, createdAt])
+}

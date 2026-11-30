@@ -9,6 +9,8 @@ const userSchema = new mongoose.Schema({
   profilePictureUrl: { type: String, default: '' },
   bio: { type: String, default: '' },
   accountType: { type: String, enum: ['creator', 'comedian'], default: 'creator' },
+  role: { type: String, enum: ['user', 'admin'], default: 'user' },
+  status: { type: String, enum: ['active', 'suspended'], default: 'active' },
   comedyProfile: {
     level: { type: Number, default: 1, min: 1, max: 6 },
     levelName: { type: String, default: 'Rookie' },

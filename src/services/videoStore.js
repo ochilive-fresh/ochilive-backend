@@ -1,4 +1,4 @@
-const memoryVideos = [];
+const prisma = require('../db/prisma');
 
 const makeId = () => `video_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -35,77 +35,102 @@ const normalizeVideo = (video = {}) => {
   };
 };
 
+const VIDEO_FIELDS = [
+  'creatorId', 'title', 'creatorName', 'category', 'description', 'mediaUrl',
+  'thumbnailUrl', 'views', 'likes', 'comments', 'likedBy', 'commentThread', 'allowComments',
+  'type', 'visibility', 'status', 'createdAt',
+];
+
+const pickVideoFields = (source = {}) => {
+  const data = {};
+  for (const field of VIDEO_FIELDS) {
+    if (source[field] !== undefined) data[field] = source[field];
+  }
+  return data;
+};
+
 const createVideo = async (video) => {
   const normalized = normalizeVideo({ ...video, id: video.id || makeId() });
-  memoryVideos.push(normalized);
-  return normalized;
+  const created = await prisma.video.create({ data: { id: normalized.id, ...pickVideoFields(normalized) } });
+  return normalizeVideo(created);
 };
 
 const findVideoById = async (id) => {
-  const match = memoryVideos.find((video) => String(video.id) === String(id));
-  return match ? normalizeVideo(match) : null;
+  if (!id) return null;
+  const video = await prisma.video.findUnique({ where: { id: String(id) } });
+  return video ? normalizeVideo(video) : null;
 };
 
 const deleteVideoById = async (id) => {
-  const index = memoryVideos.findIndex((video) => String(video.id) === String(id));
-  if (index < 0) return null;
-  return memoryVideos.splice(index, 1)[0];
+  if (!id) return null;
+  try {
+    return await prisma.video.delete({ where: { id: String(id) } });
+  } catch (error) {
+    if (error.code === 'P2025') return null;
+    throw error;
+  }
 };
 
 const listPublishedVideos = async () => {
-  return [...memoryVideos]
-    .filter((video) => video.status === 'published')
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const videos = await prisma.video.findMany({
+    where: { status: 'published' },
+    orderBy: { createdAt: 'desc' },
+  });
+  return videos.map(normalizeVideo);
 };
 
 const listVideosByCreator = async (creatorId) => {
-  return [...memoryVideos]
-    .filter((video) => video.creatorId === String(creatorId) && ['published', 'queued'].includes(video.status))
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const videos = await prisma.video.findMany({
+    where: { creatorId: String(creatorId), status: { in: ['published', 'queued'] } },
+    orderBy: { createdAt: 'desc' },
+  });
+  return videos.map(normalizeVideo);
 };
 
-const countVideosByCreator = async (creatorId) => {
-  return (await listVideosByCreator(creatorId)).length;
-};
+const countVideosByCreator = async (creatorId) => prisma.video.count({
+  where: { creatorId: String(creatorId), status: { in: ['published', 'queued'] } },
+});
 
 const updateLikeState = async (videoId, userId) => {
-  const video = memoryVideos.find((entry) => String(entry.id) === String(videoId));
+  const video = await prisma.video.findUnique({ where: { id: String(videoId) } });
   if (!video) return null;
 
-  const alreadyLiked = Array.isArray(video.likedBy) && video.likedBy.includes(String(userId));
-  if (alreadyLiked) {
-    video.likedBy = video.likedBy.filter((id) => id !== String(userId));
-    video.likes = Math.max(0, Number(video.likes || 0) - 1);
-  } else {
-    video.likedBy = Array.isArray(video.likedBy) ? [...video.likedBy, String(userId)] : [String(userId)];
-    video.likes = Number(video.likes || 0) + 1;
-  }
-  return { ...normalizeVideo(video), liked: !alreadyLiked };
+  const alreadyLiked = (video.likedBy || []).map(String).includes(String(userId));
+  const likedBy = alreadyLiked
+    ? video.likedBy.filter((value) => String(value) !== String(userId))
+    : [...(video.likedBy || []), String(userId)];
+  const updated = await prisma.video.update({
+    where: { id: String(videoId) },
+    data: { likedBy, likes: Math.max(0, Number(video.likes || 0) + (alreadyLiked ? -1 : 1)) },
+  });
+  return { ...normalizeVideo(updated), liked: !alreadyLiked };
 };
 
 const addCommentToVideo = async (videoId, commentEntry) => {
-  const video = memoryVideos.find((entry) => String(entry.id) === String(videoId));
+  const video = await prisma.video.findUnique({ where: { id: String(videoId) } });
   if (!video) return null;
-
-  video.commentThread = Array.isArray(video.commentThread) ? [...video.commentThread, commentEntry] : [commentEntry];
-  video.comments = Number(video.comments || 0) + 1;
-  return normalizeVideo(video);
+  const thread = Array.isArray(video.commentThread) ? video.commentThread : [];
+  const updated = await prisma.video.update({
+    where: { id: String(videoId) },
+    data: { commentThread: [...thread, commentEntry], comments: { increment: 1 } },
+  });
+  return normalizeVideo(updated);
 };
 
 const updateVideoCaption = async (videoId, caption) => {
-  const video = memoryVideos.find((entry) => String(entry.id) === String(videoId));
+  const video = await prisma.video.findUnique({ where: { id: String(videoId) } });
   if (!video) return null;
-  video.description = String(caption || '').trim();
-  video.title = video.description || 'New clip';
-  return normalizeVideo(video);
+  const description = String(caption || '').trim();
+  const updated = await prisma.video.update({
+    where: { id: String(videoId) },
+    data: { description, title: description || 'New clip' },
+  });
+  return normalizeVideo(updated);
 };
 
-const clearVideoStore = () => {
-  memoryVideos.length = 0;
-};
+const clearVideoStore = async () => prisma.video.deleteMany({});
 
 module.exports = {
-  memoryVideos,
   createVideo,
   findVideoById,
   deleteVideoById,

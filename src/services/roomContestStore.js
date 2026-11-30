@@ -1,10 +1,6 @@
-const mongoose = require('mongoose');
-const RoomContestRound = require('../models/RoomContestRound');
+const prisma = require('../db/prisma');
 const { listRoomPosts } = require('./roomStore');
 const { getPayoutProfile, requestPrizeTransfer, refreshPrizeTransfer } = require('./roomPayoutStore');
-
-const memoryRounds = new Map();
-const isMongoReady = () => mongoose.connection.readyState === 1;
 
 const getWeekStart = (value) => {
   const start = new Date(value);
@@ -19,12 +15,14 @@ const comparePosts = (left, right) => (
   || String(left.id).localeCompare(String(right.id))
 );
 
+const roundId = (round) => round.id || round._id;
+
 const normalizeRound = (round, now) => {
   const startAt = new Date(round.startAt);
   const endAt = new Date(round.endAt);
   const isActive = round.status === 'active' && endAt > now;
   return {
-    id: round._id?.toString?.() || round.id,
+    id: roundId(round),
     startAt: startAt.toISOString(),
     endAt: endAt.toISOString(),
     status: isActive ? 'active' : 'complete',
@@ -43,34 +41,11 @@ const normalizeRound = (round, now) => {
   };
 };
 
-const ensureRound = async (startAt, endAt) => {
-  if (isMongoReady()) {
-    return RoomContestRound.findOneAndUpdate(
-      { startAt },
-      { $setOnInsert: { startAt, endAt, status: 'active', prizeAmount: 7, prizeCurrency: 'USD' } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    ).lean();
-  }
-  const key = startAt.toISOString();
-  if (!memoryRounds.has(key)) {
-    memoryRounds.set(key, {
-      id: `round_${startAt.getTime()}`,
-      startAt,
-      endAt,
-      status: 'active',
-      prizeAmount: 7,
-      prizeCurrency: 'USD',
-      winnerPostId: '',
-      winnerCreatorId: '',
-      winnerName: '',
-      winnerRoomKey: '',
-      winnerLikes: 0,
-      payoutStatus: 'pending',
-      completedAt: null,
-    });
-  }
-  return memoryRounds.get(key);
-};
+const ensureRound = async (startAt, endAt) => prisma.roomContestRound.upsert({
+  where: { startAt },
+  update: {},
+  create: { startAt, endAt, status: 'active', prizeAmount: 7, prizeCurrency: 'USD' },
+});
 
 const completeRound = async (round, posts, endAt, now) => {
   if (round.status !== 'active' || endAt > now) return round;
@@ -90,12 +65,12 @@ const completeRound = async (round, posts, endAt, now) => {
     payoutStatus: winner ? 'pending' : 'not-awarded',
     completedAt: now,
   };
-  if (isMongoReady()) {
-    await RoomContestRound.updateOne({ _id: round._id, status: 'active' }, { $set: update });
-    return RoomContestRound.findById(round._id).lean();
-  }
-  Object.assign(round, update);
-  return round;
+  const { count } = await prisma.roomContestRound.updateMany({
+    where: { id: roundId(round), status: 'active' },
+    data: update,
+  });
+  if (count === 0) return round;
+  return prisma.roomContestRound.findUnique({ where: { id: roundId(round) } });
 };
 
 const getRoomContestData = async (now = new Date()) => {
@@ -148,6 +123,6 @@ const getRoomContestData = async (now = new Date()) => {
   };
 };
 
-const clearRoomContestStore = () => memoryRounds.clear();
+const clearRoomContestStore = async () => prisma.roomContestRound.deleteMany({});
 
 module.exports = { getRoomContestData, clearRoomContestStore };

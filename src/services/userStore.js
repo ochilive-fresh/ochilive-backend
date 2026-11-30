@@ -1,134 +1,106 @@
-const mongoose = require('mongoose');
-const User = require('../models/User');
+const prisma = require('../db/prisma');
 
-const memoryUsers = [];
 const passwordResets = new Map();
 
-const isMongoReady = () => mongoose.connection.readyState === 1 && typeof User !== 'undefined';
-const isMongoRequired = () => Boolean(process.env.MONGO_URI) && process.env.NODE_ENV !== 'test';
-const shouldUseMemoryStore = () => {
-  if (isMongoRequired() && !isMongoReady()) {
-    throw new Error('MongoDB is configured but not connected; persistent user data is unavailable.');
+const USER_FIELDS = [
+  'name', 'email', 'username', 'password', 'profilePictureUrl', 'bio',
+  'accountType', 'role', 'status', 'comedyProfile', 'followerIds',
+  'followingIds', 'watchedVideos', 'completedVideoIds', 'lastViewedVideoId',
+  'welcomeSeenAt', 'payoutCurrency', 'payoutBankName', 'payoutAccountName',
+  'payoutAccountLast4', 'payoutRecipientCode',
+];
+
+const pickUserFields = (source = {}) => {
+  const data = {};
+  for (const field of USER_FIELDS) {
+    if (source[field] !== undefined) data[field] = source[field];
   }
-  return !isMongoReady();
+  return data;
+};
+
+const PAYOUT_FIELDS = ['payoutRecipientCode', 'payoutCurrency', 'payoutBankName', 'payoutAccountName', 'payoutAccountLast4'];
+
+const stripPayoutDetails = (user) => {
+  if (!user) return null;
+  const safe = { ...user };
+  for (const field of PAYOUT_FIELDS) delete safe[field];
+  return safe;
+};
+
+const stripSecrets = (user) => {
+  if (!user) return null;
+  const safe = { ...user };
+  delete safe.password;
+  delete safe.payoutRecipientCode;
+  return safe;
 };
 
 const normalizeSearchText = (value) => String(value || '')
   .normalize('NFKD')
-  .replace(/[\u0300-\u036f]/g, '')
+  .replace(/[̀-ͯ]/g, '')
   .toLowerCase()
   .replace(/^@+/, '')
   .replace(/[_-]+/g, ' ')
   .replace(/\s+/g, ' ')
   .trim();
 
-const findByEmail = async (email) => {
-  if (shouldUseMemoryStore()) {
-    return memoryUsers.find((user) => user.email === email) || null;
-  }
+const buildSearchFilter = (terms) => ({
+  AND: terms.map((term) => ({
+    OR: [
+      { username: { contains: term, mode: 'insensitive' } },
+      { name: { contains: term, mode: 'insensitive' } },
+      { email: { contains: term, mode: 'insensitive' } },
+    ],
+  })),
+});
 
-  try {
-    return await User.findOne({ email }).lean();
-  } catch (error) {
-    if (isMongoRequired()) throw error;
-    console.warn('MongoDB unavailable for findByEmail, falling back to memory store:', error.message);
-    return memoryUsers.find((user) => user.email === email) || null;
-  }
-};
+const findByEmail = async (email) => prisma.user.findFirst({ where: { email } });
 
-const findUsersByEmail = async (email) => {
-  if (shouldUseMemoryStore()) return memoryUsers.filter((user) => user.email === email);
-  try {
-    return await User.find({ email }).lean();
-  } catch (error) {
-    if (isMongoRequired()) throw error;
-    console.warn('MongoDB unavailable for findUsersByEmail, falling back to memory store:', error.message);
-    return memoryUsers.filter((user) => user.email === email);
-  }
-};
+const findUsersByEmail = async (email) => prisma.user.findMany({ where: { email } });
 
 const countUsersByEmail = async (email) => (await findUsersByEmail(email)).length;
 
 const findById = async (id) => {
   if (!id) return null;
-  const omitPayoutDetails = (user) => {
-    if (!user) return null;
-    const {
-      payoutRecipientCode,
-      payoutCurrency,
-      payoutBankName,
-      payoutAccountName,
-      payoutAccountLast4,
-      ...safeUser
-    } = user;
-    return safeUser;
-  };
-  if (shouldUseMemoryStore()) return omitPayoutDetails(memoryUsers.find((user) => user.id === id));
-  try {
-    return omitPayoutDetails(await User.findOne({ id }).lean());
-  } catch (error) {
-    if (isMongoRequired()) throw error;
-    console.warn('MongoDB unavailable for findById, falling back to memory store:', error.message);
-    return omitPayoutDetails(memoryUsers.find((user) => user.id === id));
-  }
+  return stripPayoutDetails(await prisma.user.findUnique({ where: { id: String(id) } }));
 };
 
 const findPayoutDetailsById = async (id) => {
   if (!id) return null;
-  if (shouldUseMemoryStore()) return memoryUsers.find((user) => user.id === id) || null;
-  try {
-    return await User.findOne({ id }).select('+payoutRecipientCode payoutCurrency payoutBankName payoutAccountName payoutAccountLast4 id').lean();
-  } catch (error) {
-    if (isMongoRequired()) throw error;
-    console.warn('MongoDB unavailable for findPayoutDetailsById, falling back to memory store:', error.message);
-    return memoryUsers.find((user) => user.id === id) || null;
-  }
+  return prisma.user.findUnique({
+    where: { id: String(id) },
+    select: {
+      id: true,
+      payoutRecipientCode: true,
+      payoutCurrency: true,
+      payoutBankName: true,
+      payoutAccountName: true,
+      payoutAccountLast4: true,
+    },
+  });
 };
 
 const findManyByIds = async (ids) => {
   const requestedIds = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter(Boolean))];
   if (!requestedIds.length) return [];
-  if (shouldUseMemoryStore()) {
-    const usersById = new Map(memoryUsers.map((user) => [String(user.id), user]));
-    return requestedIds.map((id) => usersById.get(id)).filter(Boolean);
-  }
-  try {
-    const users = await User.find({ id: { $in: requestedIds } }).lean();
-    const usersById = new Map(users.map((user) => [String(user.id), user]));
-    return requestedIds.map((id) => usersById.get(id)).filter(Boolean);
-  } catch (error) {
-    if (isMongoRequired()) throw error;
-    console.warn('MongoDB unavailable for findManyByIds, falling back to memory store:', error.message);
-    const usersById = new Map(memoryUsers.map((user) => [String(user.id), user]));
-    return requestedIds.map((id) => usersById.get(id)).filter(Boolean);
-  }
+  const users = await prisma.user.findMany({ where: { id: { in: requestedIds } } });
+  const usersById = new Map(users.map((user) => [String(user.id), user]));
+  return requestedIds.map((id) => usersById.get(id)).filter(Boolean);
 };
 
 const findByUsername = async (username) => {
   if (!username) return null;
-  const normalized = username.toLowerCase();
-  if (shouldUseMemoryStore()) return memoryUsers.find((user) => user.username === normalized) || null;
-  try {
-    return await User.findOne({ username: normalized }).lean();
-  } catch (error) {
-    if (isMongoRequired()) throw error;
-    console.warn('MongoDB unavailable for findByUsername, falling back to memory store:', error.message);
-    return memoryUsers.find((user) => user.username === normalized) || null;
-  }
+  return prisma.user.findUnique({ where: { username: String(username).toLowerCase() } });
 };
 
 const searchUsers = async (query, limit = 12) => {
   const normalized = normalizeSearchText(query);
   if (!normalized) return [];
   const terms = normalized.split(' ').filter(Boolean);
-  const safeTerms = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const regexes = safeTerms.map((term) => new RegExp(term, 'i'));
+
   const matchesUser = (user) => {
-    const username = normalizeSearchText(user.username);
-    const name = normalizeSearchText(user.name);
-    const email = normalizeSearchText(user.email);
-    const searchable = `${username} ${name} ${email}`;
-    return regexes.every((regex) => regex.test(searchable));
+    const haystack = normalizeSearchText(`${user.username} ${user.name} ${user.email}`);
+    return terms.every((term) => haystack.includes(term));
   };
   const scoreUser = (user) => {
     const username = normalizeSearchText(user.username);
@@ -140,132 +112,121 @@ const searchUsers = async (query, limit = 12) => {
     return 4;
   };
 
-  if (shouldUseMemoryStore()) {
-    return memoryUsers
-      .filter(matchesUser)
-      .sort((first, second) => scoreUser(first) - scoreUser(second))
-      .slice(0, limit);
-  }
-
-  try {
-    return await User.find({
-      $and: safeTerms.map((term) => ({
-        $or: [
-          { username: { $regex: term, $options: 'i' } },
-          { name: { $regex: term, $options: 'i' } },
-          { email: { $regex: term, $options: 'i' } },
-        ],
-      })),
-    }).limit(Math.max(limit, 50)).lean().then((users) => users
-      .filter(matchesUser)
-      .sort((first, second) => scoreUser(first) - scoreUser(second))
-      .slice(0, limit));
-  } catch (error) {
-    if (isMongoRequired()) throw error;
-    console.warn('MongoDB unavailable for searchUsers, falling back to memory store:', error.message);
-    return memoryUsers
-      .filter(matchesUser)
-      .sort((first, second) => scoreUser(first) - scoreUser(second))
-      .slice(0, limit);
-  }
+  const users = await prisma.user.findMany({
+    where: buildSearchFilter(terms),
+    take: Math.max(limit, 50),
+  });
+  return users
+    .filter(matchesUser)
+    .sort((first, second) => scoreUser(first) - scoreUser(second))
+    .slice(0, limit);
 };
 
 const updateById = async (id, updates) => {
-  if (shouldUseMemoryStore()) {
-    const user = memoryUsers.find((item) => item.id === id);
-    if (user) Object.assign(user, updates);
-    return user || null;
-  }
+  if (!id) return null;
+  const data = pickUserFields(updates);
+  if (!Object.keys(data).length) return findById(id);
   try {
-    return await User.findOneAndUpdate({ id }, { $set: updates }, { new: true, lean: true });
+    return await prisma.user.update({ where: { id: String(id) }, data });
   } catch (error) {
-    if (isMongoRequired()) throw error;
-    console.warn('MongoDB unavailable for updateById, falling back to memory store:', error.message);
-    const user = memoryUsers.find((item) => item.id === id);
-    if (user) Object.assign(user, updates);
-    return user || null;
+    if (error.code === 'P2025') return null;
+    throw error;
   }
 };
 
 const recordVideoWatch = async (userId, videoId, completed = false) => {
-  if (shouldUseMemoryStore()) {
-    const user = memoryUsers.find((item) => item.id === userId);
-    if (!user) return null;
-    user.watchedVideos = [...new Set([...(user.watchedVideos || []).map(String), String(videoId)])];
-    if (completed) {
-      user.completedVideoIds = [...new Set([...(user.completedVideoIds || []).map(String), String(videoId)])];
-    }
-    user.lastViewedVideoId = String(videoId);
-    return user;
-  }
-
-  try {
-    const update = {
-      $addToSet: { watchedVideos: String(videoId) },
-      $set: { lastViewedVideoId: String(videoId) },
-    };
-    if (completed) update.$addToSet.completedVideoIds = String(videoId);
-    return await User.findOneAndUpdate({ id: userId }, update, { new: true, lean: true });
-  } catch (error) {
-    if (isMongoRequired()) throw error;
-    console.warn('MongoDB unavailable for recordVideoWatch, falling back to memory store:', error.message);
-    const user = memoryUsers.find((item) => item.id === userId);
-    if (!user) return null;
-    user.watchedVideos = [...new Set([...(user.watchedVideos || []).map(String), String(videoId)])];
-    if (completed) {
-      user.completedVideoIds = [...new Set([...(user.completedVideoIds || []).map(String), String(videoId)])];
-    }
-    user.lastViewedVideoId = String(videoId);
-    return user;
-  }
+  const user = await prisma.user.findUnique({ where: { id: String(userId) } });
+  if (!user) return null;
+  const videoIdStr = String(videoId);
+  const watched = [...new Set([...(user.watchedVideos || []).map(String), videoIdStr])];
+  const completedIds = completed
+    ? [...new Set([...(user.completedVideoIds || []).map(String), videoIdStr])]
+    : user.completedVideoIds;
+  return prisma.user.update({
+    where: { id: String(userId) },
+    data: { watchedVideos: watched, completedVideoIds: completedIds, lastViewedVideoId: videoIdStr },
+  });
 };
 
 const updateRelationships = async (id, update) => {
-  if (shouldUseMemoryStore()) {
-    const user = memoryUsers.find((item) => item.id === id);
-    if (user) {
-      user.followerIds = update.followerIds || user.followerIds;
-      user.followingIds = update.followingIds || user.followingIds;
-    }
-    return user || null;
-  }
+  const data = {};
+  if (update.followerIds !== undefined) data.followerIds = (update.followerIds || []).map(String);
+  if (update.followingIds !== undefined) data.followingIds = (update.followingIds || []).map(String);
   try {
-    return await User.findOneAndUpdate({ id }, { $set: update }, { new: true, lean: true });
+    return await prisma.user.update({ where: { id: String(id) }, data });
   } catch (error) {
-    if (isMongoRequired()) throw error;
-    console.warn('MongoDB unavailable for updateRelationships, falling back to memory store:', error.message);
-    const user = memoryUsers.find((item) => item.id === id);
-    if (user) Object.assign(user, update);
-    return user || null;
+    if (error.code === 'P2025') return null;
+    throw error;
   }
 };
 
 const usernameExists = async (username, exceptId) => {
-  const normalized = username.toLowerCase();
-  if (shouldUseMemoryStore()) return memoryUsers.some((user) => user.username === normalized && user.id !== exceptId);
-  try {
-    return Boolean(await User.findOne({ username: normalized, ...(exceptId ? { id: { $ne: exceptId } } : {}) }).lean());
-  } catch (error) {
-    if (isMongoRequired()) throw error;
-    return memoryUsers.some((user) => user.username === normalized && user.id !== exceptId);
-  }
+  const normalized = String(username || '').toLowerCase();
+  if (!normalized) return false;
+  const existing = await prisma.user.findFirst({
+    where: { username: normalized, ...(exceptId ? { id: { not: String(exceptId) } } : {}) },
+    select: { id: true },
+  });
+  return Boolean(existing);
 };
 
 const createUser = async (user) => {
-  if (shouldUseMemoryStore()) {
-    memoryUsers.push(user);
-    return user;
-  }
-
+  const data = pickUserFields(user);
+  if (user.id !== undefined) data.id = String(user.id);
   try {
-    const created = await User.create(user);
-    return created.toObject();
+    return await prisma.user.create({ data });
   } catch (error) {
-    if (error.code === 11000) throw error;
-    if (process.env.MONGO_URI) throw error;
-    console.warn('MongoDB unavailable for createUser, falling back to memory store:', error.message);
-    memoryUsers.push(user);
-    return user;
+    if (error.code === 'P2002') {
+      const dup = new Error('Duplicate key');
+      dup.code = '11000';
+      dup.keyValue = error.meta?.target;
+      throw dup;
+    }
+    throw error;
+  }
+};
+
+const listUsers = async ({ query = '', page = 1, limit = 20 } = {}) => {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));
+  const skip = (safePage - 1) * safeLimit;
+  const normalized = normalizeSearchText(query);
+  const terms = normalized ? normalized.split(' ').filter(Boolean) : [];
+  const where = terms.length ? buildSearchFilter(terms) : {};
+
+  const [users, total] = await Promise.all([
+    prisma.user.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip,
+      take: safeLimit,
+    }),
+    prisma.user.count({ where }),
+  ]);
+  return { users: users.map(stripSecrets), total, hasMore: skip + safeLimit < total, page: safePage };
+};
+
+const countUsers = async () => prisma.user.count();
+
+const countUsersSince = async (date) => {
+  const since = date instanceof Date ? date : new Date(date);
+  return prisma.user.count({ where: { createdAt: { gte: since } } });
+};
+
+const listRecentUsers = async (limit = 10) => {
+  const safeLimit = Math.min(50, Math.max(1, Number(limit) || 10));
+  const users = await prisma.user.findMany({ orderBy: { createdAt: 'desc' }, take: safeLimit });
+  return users.map(stripSecrets);
+};
+
+const deleteUserById = async (id) => {
+  if (!id) return null;
+  try {
+    const deleted = await prisma.user.delete({ where: { id: String(id) } });
+    return stripSecrets(deleted);
+  } catch (error) {
+    if (error.code === 'P2025') return null;
+    throw error;
   }
 };
 
@@ -294,6 +255,11 @@ module.exports = {
   updateRelationships,
   usernameExists,
   createUser,
+  listUsers,
+  countUsers,
+  countUsersSince,
+  listRecentUsers,
+  deleteUserById,
   storePasswordReset,
   getPasswordReset,
   deletePasswordReset,

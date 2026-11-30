@@ -1,26 +1,25 @@
-const savedVideosByToken = new Map();
+const prisma = require('../db/prisma');
 
-const getSavedSet = (token) => {
-  if (!savedVideosByToken.has(token)) {
-    savedVideosByToken.set(token, new Set());
-  }
-  return savedVideosByToken.get(token);
-};
-
-const toggleSavedVideo = async (token, videoId) => {
-  const savedSet = getSavedSet(token);
-
-  if (savedSet.has(videoId)) {
-    savedSet.delete(videoId);
+const toggleSavedVideo = async (userId, videoId) => {
+  const key = { userId: String(userId), videoId: String(videoId) };
+  const existing = await prisma.savedVideo.findUnique({
+    where: { userId_videoId: key },
+  });
+  if (existing) {
+    await prisma.savedVideo.delete({ where: { id: existing.id } });
     return { saved: false };
   }
-
-  savedSet.add(videoId);
+  await prisma.savedVideo.create({ data: key });
   return { saved: true };
 };
 
-const getSavedVideoIds = async (token) => {
-  return Array.from(getSavedSet(token));
+const getSavedVideoIds = async (userId) => {
+  const rows = await prisma.savedVideo.findMany({
+    where: { userId: String(userId) },
+    orderBy: { createdAt: 'desc' },
+    select: { videoId: true },
+  });
+  return rows.map((row) => row.videoId);
 };
 
 module.exports = {

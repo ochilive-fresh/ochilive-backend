@@ -3,7 +3,7 @@ const { AccessToken, RoomServiceClient } = require('livekit-server-sdk');
 const authenticate = require('../middleware/authGuard');
 const optionalAuth = require('../middleware/optionalAuthGuard');
 const requireComedian = require('../middleware/comedianGuard');
-const LiveRoom = require('../models/LiveRoom');
+const prisma = require('../db/prisma');
 const { createRoom, startRoom, endRoom } = require('../controllers/liveController');
 const { getVideoFeed, getVideoById, uploadVideoPost } = require('../controllers/videoController');
 const { getVideoThumbnailUrl, getOptimizedMediaUrl, uploadBuffer } = require('../services/cloudinaryService');
@@ -67,7 +67,7 @@ const getRoomForToken = async (roomId, hostId = null) => {
   const query = { id: roomId };
   if (hostId) query.hostId = hostId;
 
-  const room = await LiveRoom.findOne(query).lean();
+  const room = await prisma.liveRoom.findFirst({ where: query });
   if (!room) {
     throw new Error('Live room not found.');
   }
@@ -118,7 +118,7 @@ const removeLiveParticipant = async (req, res) => {
   if (identity === String(req.user.id)) return res.status(400).json({ message: 'You cannot remove yourself from your room.' });
 
   try {
-    const room = await LiveRoom.findOne({ id: req.params.id, hostId: req.user.id, status: 'live' });
+    const room = await prisma.liveRoom.findFirst({ where: { id: String(req.params.id), hostId: String(req.user.id), status: 'live' } });
     if (!room) return res.status(404).json({ message: 'Live room not found or no longer active.' });
     const livekit = createRoomService();
     const participants = await livekit.listParticipants(room.id);
@@ -127,15 +127,20 @@ const removeLiveParticipant = async (req, res) => {
     }
 
     const alreadyBlocked = (room.blockedParticipantIds || []).map(String).includes(identity);
+    const setBlocked = async (blocked) => {
+      const ids = (room.blockedParticipantIds || []).map(String);
+      const next = blocked ? [...new Set([...ids, identity])] : ids.filter((value) => value !== identity);
+      await prisma.liveRoom.update({ where: { id: room.id }, data: { blockedParticipantIds: next } });
+    };
     if (!alreadyBlocked) {
-      await LiveRoom.updateOne({ _id: room._id }, { $addToSet: { blockedParticipantIds: identity } });
+      await setBlocked(true);
     }
 
     try {
       await livekit.removeParticipant(room.id, identity, { revokeTokenTs: BigInt(Math.floor(Date.now() / 1000)) });
     } catch (error) {
       if (!alreadyBlocked) {
-        await LiveRoom.updateOne({ _id: room._id }, { $pull: { blockedParticipantIds: identity } });
+        await setBlocked(false);
       }
       throw error;
     }

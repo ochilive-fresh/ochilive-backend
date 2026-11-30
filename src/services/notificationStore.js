@@ -1,56 +1,45 @@
-const mongoose = require('mongoose');
-const Notification = require('../models/Notification');
+const prisma = require('../db/prisma');
 const { emitToUser } = require('./realtime');
 
-const memoryNotifications = [];
-const isMongoReady = () => mongoose.connection.readyState === 1;
+const NOTIFICATION_FIELDS = [
+  'recipientId', 'actorId', 'actorName', 'actorUsername', 'actorProfilePictureUrl',
+  'type', 'videoId', 'videoTitle', 'comment',
+];
 
 const createNotification = async (notification) => {
   if (!notification.recipientId || notification.recipientId === notification.actorId) return null;
-  if (!isMongoReady()) {
-    const entry = { ...notification, id: `notification_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, createdAt: new Date(), readAt: null };
-    memoryNotifications.unshift(entry);
-    emitToUser(entry.recipientId, 'notification:new', entry);
-    return entry;
+  const data = {};
+  for (const field of NOTIFICATION_FIELDS) {
+    if (notification[field] !== undefined) data[field] = notification[field];
   }
-  try {
-    const created = (await Notification.create(notification)).toObject();
-    const entry = { ...created, id: created._id.toString() };
-    emitToUser(entry.recipientId, 'notification:new', entry);
-    return entry;
-  } catch (error) {
-    console.warn('Unable to persist notification, falling back to memory store:', error.message);
-    const entry = { ...notification, id: `notification_${Date.now()}`, createdAt: new Date(), readAt: null };
-    memoryNotifications.unshift(entry);
-    emitToUser(entry.recipientId, 'notification:new', entry);
-    return entry;
-  }
+  const created = await prisma.notification.create({ data });
+  const entry = { ...created, id: created.id };
+  emitToUser(entry.recipientId, 'notification:new', entry);
+  return entry;
 };
 
-const listNotifications = async (recipientId, type) => {
-  if (!isMongoReady()) return memoryNotifications.filter((item) => item.recipientId === recipientId && (!type || item.type === type)).slice(0, 100);
-  try {
-    return await Notification.find({ recipientId, ...(type ? { type } : {}) }).sort({ createdAt: -1 }).limit(100).lean();
-  } catch (error) {
-    return memoryNotifications.filter((item) => item.recipientId === recipientId && (!type || item.type === type)).slice(0, 100);
-  }
-};
+const listNotifications = async (recipientId, type) => prisma.notification.findMany({
+  where: { recipientId: String(recipientId), ...(type ? { type } : {}) },
+  orderBy: { createdAt: 'desc' },
+  take: 100,
+});
 
 const markNotificationRead = async (id, recipientId) => {
-  if (!isMongoReady()) {
-    const item = memoryNotifications.find((entry) => entry.id === id && entry.recipientId === recipientId);
-    if (item) item.readAt = new Date();
-    return item || null;
+  try {
+    return await prisma.notification.update({
+      where: { id: String(id), recipientId: String(recipientId) },
+      data: { readAt: new Date() },
+    });
+  } catch {
+    return null;
   }
-  return Notification.findOneAndUpdate({ _id: id, recipientId }, { readAt: new Date() }, { new: true }).lean();
 };
 
 const markAllNotificationsRead = async (recipientId) => {
-  if (!isMongoReady()) {
-    memoryNotifications.filter((item) => item.recipientId === recipientId).forEach((item) => { item.readAt = new Date(); });
-    return;
-  }
-  await Notification.updateMany({ recipientId, readAt: null }, { readAt: new Date() });
+  await prisma.notification.updateMany({
+    where: { recipientId: String(recipientId), readAt: null },
+    data: { readAt: new Date() },
+  });
 };
 
-module.exports = { createNotification, listNotifications, markNotificationRead, markAllNotificationsRead, memoryNotifications };
+module.exports = { createNotification, listNotifications, markNotificationRead, markAllNotificationsRead };

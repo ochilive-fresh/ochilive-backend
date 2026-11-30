@@ -243,7 +243,7 @@ test('other users can rate comedian profiles and update the aggregate', async ()
 });
 
 test('following feed in the in-memory fallback enforces visibility rules', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   await createVideo({
     id: 'feed-public-video',
     creatorId: 'creator-feed-privacy',
@@ -306,7 +306,7 @@ test('profile posts stay available in the in-memory fallback without MongoDB', a
   const { getPosts } = require('../src/controllers/profileController');
   const { createUser } = require('../src/services/userStore');
 
-  clearVideoStore();
+  await clearVideoStore();
   await createUser({
     id: 'u_mem_1',
     name: 'Memory User',
@@ -347,14 +347,14 @@ test('profile posts stay available in the in-memory fallback without MongoDB', a
   assert.equal(res.body.length, 1);
   assert.equal(res.body[0].title, 'Memory post');
 
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('likes and comments work in the in-memory fallback without MongoDB', async () => {
   const { clearVideoStore, createVideo } = require('../src/services/videoStore');
   const { likeVideo, commentOnVideo } = require('../src/controllers/videoActionsController');
 
-  clearVideoStore();
+  await clearVideoStore();
   const created = await createVideo({
     id: 'video_memory_1',
     creatorId: 'u_mem_2',
@@ -393,7 +393,7 @@ test('likes and comments work in the in-memory fallback without MongoDB', async 
   assert.equal(commentRes.body.video.comments, 1);
   assert.equal(commentRes.body.comment.text, 'This is funny');
 
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('sendOtpEmail uses SMTP when configured', async () => {

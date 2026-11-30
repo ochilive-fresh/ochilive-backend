@@ -1,5 +1,4 @@
-const mongoose = require('mongoose');
-const RoomContestRound = require('../models/RoomContestRound');
+const prisma = require('../db/prisma');
 const { findPayoutDetailsById, updateById } = require('./userStore');
 
 const PAYSTACK_BASE_URL = 'https://api.paystack.co';
@@ -139,6 +138,29 @@ const calculatePrizeAmount = (currency, prizeUsd = 7) => {
   throw error;
 };
 
+const roundId = (round) => String(round.id || round._id);
+
+const claimPendingPayout = async (round, reference, profile, amount) => {
+  const { count } = await prisma.roomContestRound.updateMany({
+    where: {
+      id: roundId(round),
+      status: 'complete',
+      winnerCreatorId: String(round.winnerCreatorId),
+      payoutStatus: 'pending',
+      payoutReference: '',
+    },
+    data: {
+      payoutStatus: 'processing',
+      payoutReference: reference,
+      payoutCurrency: profile.currency,
+      payoutAmount: amount,
+      payoutMessage: '',
+    },
+  });
+  if (count === 0) return null;
+  return prisma.roomContestRound.findUnique({ where: { id: roundId(round) } });
+};
+
 const requestPrizeTransfer = async (round, profile) => {
   if (!profile?.configured || !profile.recipientCode) return null;
   if (!getPaystackSecret()) {
@@ -147,14 +169,8 @@ const requestPrizeTransfer = async (round, profile) => {
     throw error;
   }
   const amount = calculatePrizeAmount(profile.currency, Number(round.prizeAmount || 7));
-  const reference = `ochi-room-prize-${String(round.id || round._id)}-${profile.currency.toLowerCase()}`;
-  const claimed = mongoose.connection.readyState === 1
-    ? await RoomContestRound.findOneAndUpdate(
-      { _id: round._id, status: 'complete', winnerCreatorId: round.winnerCreatorId, payoutStatus: 'pending', payoutReference: '' },
-      { $set: { payoutStatus: 'processing', payoutReference: reference, payoutCurrency: profile.currency, payoutAmount: amount, payoutMessage: '' } },
-      { new: true },
-    ).lean()
-    : round.payoutStatus === 'pending' && !round.payoutReference ? round : null;
+  const reference = `ochi-room-prize-${roundId(round)}-${profile.currency.toLowerCase()}`;
+  const claimed = await claimPendingPayout(round, reference, profile, amount);
   if (!claimed) return null;
 
   try {
@@ -174,21 +190,16 @@ const requestPrizeTransfer = async (round, profile) => {
       payoutStatus: paid ? 'paid' : 'processing',
       payoutMessage: paid ? 'Paystack confirmed the prize transfer.' : `Paystack transfer status: ${transfer.status || 'pending'}.`,
     };
-    if (mongoose.connection.readyState === 1) {
-      await RoomContestRound.updateOne({ _id: claimed._id, payoutReference: reference }, { $set: update });
-    } else {
-      Object.assign(claimed, update);
-    }
+    await prisma.roomContestRound.updateMany({
+      where: { id: claimed.id, payoutReference: reference },
+      data: update,
+    });
     return { status: update.payoutStatus, reference };
   } catch (error) {
-    if (mongoose.connection.readyState === 1) {
-      await RoomContestRound.updateOne(
-        { _id: claimed._id, payoutReference: reference },
-        { $set: { payoutStatus: 'pending', payoutMessage: error.message } },
-      );
-    } else {
-      Object.assign(claimed, { payoutStatus: 'pending', payoutMessage: error.message });
-    }
+    await prisma.roomContestRound.updateMany({
+      where: { id: claimed.id, payoutReference: reference },
+      data: { payoutStatus: 'pending', payoutMessage: error.message },
+    });
     return { status: 'pending', reference, message: error.message };
   }
 };
@@ -204,11 +215,11 @@ const refreshPrizeTransfer = async (round) => {
       : payoutStatus === 'failed'
         ? `Paystack transfer ${status}; manual payout is required.`
         : `Paystack transfer status: ${status || 'pending'}.`;
-    if (mongoose.connection.readyState === 1) {
-      await RoomContestRound.updateOne({ _id: round._id, payoutReference: round.payoutReference }, { $set: { payoutStatus, payoutMessage } });
-      return { ...round, payoutStatus, payoutMessage };
-    }
-    return Object.assign(round, { payoutStatus, payoutMessage });
+    await prisma.roomContestRound.updateMany({
+      where: { id: roundId(round), payoutReference: round.payoutReference },
+      data: { payoutStatus, payoutMessage },
+    });
+    return { ...round, payoutStatus, payoutMessage };
   } catch (error) {
     console.warn('Unable to verify Ochi Rooms prize transfer:', error.message);
     return round;
@@ -216,13 +227,14 @@ const refreshPrizeTransfer = async (round) => {
 };
 
 const processPendingWinnerPayouts = async (userId) => {
-  if (mongoose.connection.readyState !== 1) return [];
-  const rounds = await RoomContestRound.find({
-    status: 'complete',
-    winnerCreatorId: String(userId),
-    payoutStatus: 'pending',
-    payoutReference: '',
-  }).lean();
+  const rounds = await prisma.roomContestRound.findMany({
+    where: {
+      status: 'complete',
+      winnerCreatorId: String(userId),
+      payoutStatus: 'pending',
+      payoutReference: '',
+    },
+  });
   const profile = await getPayoutProfile(userId);
   if (!profile?.configured || !getPaystackSecret()) return [];
   const results = [];

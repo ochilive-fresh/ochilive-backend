@@ -33,7 +33,7 @@ const makeResponse = () => ({
 });
 
 test('rooms enforce jokes media rules and support likes and comments', async () => {
-  clearRoomStore();
+  await clearRoomStore();
   const user = { id: 'room-user', name: 'Room Creator', username: 'room_creator', profilePictureUrl: '' };
 
   const rejected = makeResponse();
@@ -65,12 +65,12 @@ test('rooms enforce jokes media rules and support likes and comments', async () 
   await roomController.getRoomPosts({ params: { roomKey: 'jokes' } }, feed);
   assert.equal(feed.body.posts.length, 1);
   assert.equal(feed.body.posts[0].likes, 1);
-  clearRoomStore();
+  await clearRoomStore();
 });
 
 test('weekly Rooms contest archives posts and records the most-liked cross-room winner', async () => {
-  clearRoomStore();
-  clearRoomContestStore();
+  await clearRoomStore();
+  await clearRoomContestStore();
   const postPayload = (roomKey, creatorId, creatorName) => ({
     roomKey,
     creatorId,
@@ -101,13 +101,13 @@ test('weekly Rooms contest archives posts and records the most-liked cross-room 
   assert.equal(completed.winner.likes, 2);
   assert.equal(completed.payoutStatus, 'pending');
 
-  clearRoomStore();
-  clearRoomContestStore();
+  await clearRoomStore();
+  await clearRoomContestStore();
 });
 
 test('weekly contest likes close at the end of the round while comments remain available', async () => {
-  clearRoomStore();
-  clearRoomContestStore();
+  await clearRoomStore();
+  await clearRoomContestStore();
   const now = new Date();
   const start = new Date(now);
   start.setUTCDate(now.getUTCDate() - now.getUTCDay());
@@ -132,12 +132,12 @@ test('weekly contest likes close at the end of the round while comments remain a
   }, commentResponse);
   assert.equal(commentResponse.statusCode, 200);
   assert.equal(commentResponse.body.post.comments.length, 1);
-  clearRoomStore();
-  clearRoomContestStore();
+  await clearRoomStore();
+  await clearRoomContestStore();
 });
 
 test('room history keeps older posts and feed ad endpoint returns configured video creative', async () => {
-  clearRoomStore();
+  await clearRoomStore();
   for (let index = 0; index < 105; index += 1) {
     await createRoomPost({
       roomKey: 'dark-humor',
@@ -156,7 +156,7 @@ test('room history keeps older posts and feed ad endpoint returns configured vid
   assert.equal(response.body.ad.mediaUrl, 'https://ads.example.test/ochi.mp4');
   if (previousUrl === undefined) delete process.env.OCHI_FEED_AD_VIDEO_URL;
   else process.env.OCHI_FEED_AD_VIDEO_URL = previousUrl;
-  clearRoomStore();
+  await clearRoomStore();
 });
 
 test('prize transfer amounts respect the chosen currency and configured conversion rate', () => {
@@ -227,8 +227,8 @@ test('payout setup stores only a Paystack recipient token and masked account lab
 });
 
 test('completed prize is transferred to the winner in their selected supported currency', async () => {
-  clearRoomStore();
-  clearRoomContestStore();
+  await clearRoomStore();
+  await clearRoomContestStore();
   const suffix = Date.now().toString();
   const user = {
     id: `transfer-${suffix}`,
@@ -285,8 +285,8 @@ test('completed prize is transferred to the winner in their selected supported c
     global.fetch = previousFetch;
     if (previousSecret === undefined) delete process.env.PAYSTACK_SECRET_KEY;
     else process.env.PAYSTACK_SECRET_KEY = previousSecret;
-    clearRoomStore();
-    clearRoomContestStore();
+    await clearRoomStore();
+    await clearRoomContestStore();
   }
 });
 
@@ -334,7 +334,7 @@ test('first-visit welcome status is stored on the account', async () => {
 });
 
 test('video owners can delete posts and other users are forbidden', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   const video = await createVideo({
     title: 'Owner delete test',
     mediaUrl: 'https://example.com/delete.mp4',
@@ -357,11 +357,11 @@ test('video owners can delete posts and other users are forbidden', async () => 
   assert.equal(deletedResponse.statusCode, 200);
   assert.equal(deletedResponse.body.deleted, true);
   assert.equal(await findVideoById(video.id), null);
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('watch history persists completion and For You prioritizes unseen videos', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   const suffix = Date.now().toString();
   const user = {
     id: `watcher-${suffix}`,
@@ -412,11 +412,11 @@ test('watch history persists completion and For You prioritizes unseen videos', 
   assert.deepEqual(new Set(exhaustedFeedResponse.body.map((video) => video.id)), new Set([watchedVideo.id, unseenVideo.id]));
   assert.equal(exhaustedFeedResponse.body.every((video) => video.watched), true);
 
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('For You cursor loads further unseen videos without replaying watched posts', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   const suffix = Date.now().toString();
   const user = {
     id: `cursor-watcher-${suffix}`,
@@ -461,11 +461,11 @@ test('For You cursor loads further unseen videos without replaying watched posts
     user: await findById(user.id),
   }, exhaustedPage);
   assert.deepEqual(exhaustedPage.body, []);
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('memory video likes can be added and removed without incorrect counts', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   const video = await createVideo({ title: 'Like test', mediaUrl: 'https://example.com/video.mp4' });
 
   const liked = await updateLikeState(video.id, 'viewer-1');
@@ -476,11 +476,11 @@ test('memory video likes can be added and removed without incorrect counts', asy
   assert.equal(unliked.liked, false);
   assert.equal(unliked.likes, 0);
 
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('comments are enabled by default and can be disabled per video', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   const defaultVideo = await createVideo({ title: 'Default comments', mediaUrl: 'https://example.com/default.mp4' });
   const disabledVideo = await createVideo({
     title: 'Disabled comments',
@@ -491,11 +491,11 @@ test('comments are enabled by default and can be disabled per video', async () =
   assert.equal((await findVideoById(defaultVideo.id)).allowComments, true);
   assert.equal((await findVideoById(disabledVideo.id)).allowComments, false);
 
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('comment endpoint stores replies against a parent and rejects disabled comments', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   const video = await createVideo({ title: 'Thread test', mediaUrl: 'https://example.com/thread.mp4' });
   const rootResponse = makeResponse();
 
@@ -531,11 +531,11 @@ test('comment endpoint stores replies against a parent and rejects disabled comm
   }, disabledResponse);
 
   assert.equal(disabledResponse.statusCode, 403);
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('like endpoint toggles state and keeps the count in sync', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   const video = await createVideo({ title: 'Toggle test', mediaUrl: 'https://example.com/toggle.mp4' });
   const req = { params: { id: video.id }, user: { id: 'viewer-1', name: 'Viewer' } };
   const firstResponse = makeResponse();
@@ -548,11 +548,11 @@ test('like endpoint toggles state and keeps the count in sync', async () => {
   await videoActionsController.likeVideo(req, secondResponse);
   assert.equal(secondResponse.body.liked, false);
   assert.equal(secondResponse.body.likes, 0);
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('video detail endpoint respects follower and private visibility', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   const video = await createVideo({
     title: 'Private test',
     mediaUrl: 'https://example.com/private.mp4',
@@ -568,11 +568,11 @@ test('video detail endpoint respects follower and private visibility', async () 
   await getVideoById({ params: { id: video.id }, user: { id: 'creator-1', followingIds: [] } }, ownerResponse);
   assert.equal(ownerResponse.statusCode, 200);
   assert.equal(ownerResponse.body.id, video.id);
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('For You and video details include a creator’s own followers-only posts without exposing them to strangers', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   const creatorId = `visibility-owner-${Date.now()}`;
   const followerPost = await createVideo({
     creatorId,
@@ -602,11 +602,11 @@ test('For You and video details include a creator’s own followers-only posts w
   const strangerResponse = makeResponse();
   await getVideoById({ params: { id: followerPost.id }, user: { id: `${creatorId}-stranger`, followingIds: [] } }, strangerResponse);
   assert.equal(strangerResponse.statusCode, 404);
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('anonymous visitors can view public video details without receiving private identity fields', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   const video = await createVideo({
     title: 'Public post',
     mediaUrl: 'https://example.com/public.mp4',
@@ -622,11 +622,11 @@ test('anonymous visitors can view public video details without receiving private
   assert.equal(response.body.id, video.id);
   assert.equal(response.body.liked, false);
   assert.equal(Object.hasOwn(response.body, 'likedBy'), false);
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('anonymous profile reads expose only published public posts', async () => {
-  clearVideoStore();
+  await clearVideoStore();
   const suffix = Date.now().toString();
   const creator = {
     id: `public-creator-${suffix}`,
@@ -659,7 +659,7 @@ test('anonymous profile reads expose only published public posts', async () => {
   const postsResponse = makeResponse();
   await profileController.getPosts({ params: { username: creator.username } }, postsResponse);
   assert.deepEqual(postsResponse.body.map((post) => post.title), ['Public']);
-  clearVideoStore();
+  await clearVideoStore();
 });
 
 test('profile relationship lists paginate and return only public user fields', async () => {
@@ -707,26 +707,4 @@ test('optional authentication permits anonymous reads but rejects an invalid sup
   assert.equal(invalidResponse.statusCode, 401);
 });
 
-test('configured but unavailable MongoDB does not accept or authenticate in-memory users', async () => {
-  const previousMongoUri = process.env.MONGO_URI;
-  const previousNodeEnv = process.env.NODE_ENV;
-  process.env.MONGO_URI = 'mongodb://127.0.0.1:27017/unavailable';
-  process.env.NODE_ENV = 'production';
 
-  try {
-    await assert.rejects(
-      createUser({ id: 'temporary-user', username: 'temporary_user' }),
-      /MongoDB is configured but not connected/
-    );
-
-    const response = makeResponse();
-    await loginUser({ body: { identity: 'temporary_user', password: 'StrongPass123!' } }, response);
-    assert.equal(response.statusCode, 503);
-    assert.match(response.body.message, /Unable to verify your account right now/);
-  } finally {
-    if (previousMongoUri === undefined) delete process.env.MONGO_URI;
-    else process.env.MONGO_URI = previousMongoUri;
-    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = previousNodeEnv;
-  }
-});

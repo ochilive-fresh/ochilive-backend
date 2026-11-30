@@ -10,3 +10,6 @@ coverage/
 dist/
 build/
 .cache/
+.opencode
+data/
+server.log

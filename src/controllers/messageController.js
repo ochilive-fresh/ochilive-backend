@@ -1,7 +1,6 @@
 const crypto = require('crypto');
-const Message = require('../models/Message');
-const Conversation = require('../models/Conversation');
-const User = require('../models/User');
+const prisma = require('../db/prisma');
+const { findById: findUserById } = require('../services/userStore');
 
 // Helper: Generate conversation ID
 const generateConversationId = (userId1, userId2) => {
@@ -20,15 +19,30 @@ const determineInboxType = (senderAccountType, receiverAccountType, senderFollow
   if (senderAccountType === 'comedian' && receiverAccountType === 'comedian') {
     return 'connections';
   }
-  
+
   // Rule 2: If sender follows receiver = messages (direct)
   if (senderFollowsReceiver) {
     return 'messages';
   }
-  
+
   // Rule 3: Non-follower message = requests
   return 'requests';
 };
+
+const CONVERSATION_JSON_FIELDS = ['participants', 'inboxTypes', 'isAccepted', 'typingIndicators', 'muteNotifications'];
+
+const updateConversation = async (conversation, extra = {}) => {
+  const data = {};
+  for (const field of CONVERSATION_JSON_FIELDS) {
+    if (conversation[field] !== undefined) data[field] = conversation[field];
+  }
+  for (const [key, value] of Object.entries(extra)) {
+    if (value !== undefined) data[key] = value;
+  }
+  return prisma.conversation.update({ where: { id: conversation.id }, data });
+};
+
+const jsonPath = (field, key, value) => ({ [field]: { path: [key], equals: value } });
 
 // Send Message
 exports.sendMessage = async (req, res) => {
@@ -51,8 +65,8 @@ exports.sendMessage = async (req, res) => {
     }
 
     // Get sender and receiver info
-    const sender = await User.findOne({ id: senderId });
-    const receiver = await User.findOne({ id: rawReceiverId });
+    const sender = await findUserById(senderId);
+    const receiver = await findUserById(rawReceiverId);
 
     if (!sender || !receiver) {
       return res.status(404).json({ message: 'Sender or receiver not found' });
@@ -64,76 +78,79 @@ exports.sendMessage = async (req, res) => {
 
     // Check if conversation exists
     const conversationId = generateConversationId(senderId, rawReceiverId);
-    let conversation = await Conversation.findOne({ conversationId });
+    let conversation = await prisma.conversation.findUnique({ where: { conversationId } });
 
     // Determine inbox type based on comedian rules
-    const senderFollowsReceiver = isFollowing(sender.followingIds, rawReceiverId);
+    const senderFollowsReceiver = isFollowing(sender.followingIds || [], rawReceiverId);
     const inboxType = determineInboxType(sender.accountType, receiver.accountType, senderFollowsReceiver);
 
     // Create or update conversation
     if (!conversation) {
-      conversation = new Conversation({
-        conversationId,
-        participants: {
-          user1Id: senderId,
-          user1Name: sender.name,
-          user1Username: sender.username,
-          user1ProfilePictureUrl: sender.profilePictureUrl,
-          user1AccountType: sender.accountType,
-          user2Id: rawReceiverId,
-          user2Name: receiver.name,
-          user2Username: receiver.username,
-          user2ProfilePictureUrl: receiver.profilePictureUrl,
-          user2AccountType: receiver.accountType,
-        },
-        inboxTypes: {
-          for_user1: 'messages',
-          for_user2: inboxType,
-        },
-        isAccepted: {
-          by_user1: true,
-          by_user2: inboxType === 'messages' || inboxType === 'connections',
+      conversation = await prisma.conversation.create({
+        data: {
+          conversationId,
+          participants: {
+            user1Id: senderId,
+            user1Name: sender.name,
+            user1Username: sender.username,
+            user1ProfilePictureUrl: sender.profilePictureUrl,
+            user1AccountType: sender.accountType,
+            user2Id: rawReceiverId,
+            user2Name: receiver.name,
+            user2Username: receiver.username,
+            user2ProfilePictureUrl: receiver.profilePictureUrl,
+            user2AccountType: receiver.accountType,
+          },
+          inboxTypes: {
+            for_user1: 'messages',
+            for_user2: inboxType,
+          },
+          isAccepted: {
+            by_user1: true,
+            by_user2: inboxType === 'messages' || inboxType === 'connections',
+          },
         },
       });
-      await conversation.save();
     } else {
       // Update inbox type if needed
-      conversation.inboxTypes.for_user2 = inboxType;
+      const inboxTypes = { ...(conversation.inboxTypes || {}), for_user2: inboxType };
+      const isAccepted = { ...(conversation.isAccepted || {}) };
       if (inboxType === 'messages' || inboxType === 'connections') {
-        conversation.isAccepted.by_user2 = true;
+        isAccepted.by_user2 = true;
       }
-      await conversation.save();
+      conversation = await updateConversation(conversation, { inboxTypes, isAccepted });
     }
 
     // Create message
-    const message = new Message({
-      conversationId,
-      senderId,
-      senderName: sender.name,
-      senderUsername: sender.username,
-      senderProfilePictureUrl: sender.profilePictureUrl,
-      senderAccountType: sender.accountType,
-      receiverId: rawReceiverId,
-      text: normalizedText,
-      mediaUrl: normalizedMediaUrl,
-      mediaType: normalizedMediaType,
-      inbox: inboxType,
-      isAccepted: inboxType === 'messages' || inboxType === 'connections',
+    const message = await prisma.message.create({
+      data: {
+        conversationId,
+        senderId,
+        senderName: sender.name,
+        senderUsername: sender.username,
+        senderProfilePictureUrl: sender.profilePictureUrl,
+        senderAccountType: sender.accountType,
+        receiverId: rawReceiverId,
+        text: normalizedText,
+        mediaUrl: normalizedMediaUrl,
+        mediaType: normalizedMediaType,
+        inbox: inboxType,
+        isAccepted: inboxType === 'messages' || inboxType === 'connections',
+      },
     });
 
-    await message.save();
-
     // Update conversation last message
-    conversation.lastMessage = normalizedText ? normalizedText.substring(0, 100) : (normalizedMediaUrl ? 'Shared media' : 'Message');
-    conversation.lastMessageTime = new Date();
-    conversation.lastMessageSenderId = senderId;
-    await conversation.save();
+    conversation = await updateConversation(conversation, {
+      lastMessage: normalizedText ? normalizedText.substring(0, 100) : (normalizedMediaUrl ? 'Shared media' : 'Message'),
+      lastMessageTime: new Date(),
+      lastMessageSenderId: senderId,
+    });
 
     res.status(201).json({
       success: true,
       message: 'Message sent successfully',
       data: {
-        messageId: message._id,
+        messageId: message.id,
         conversationId: conversation.conversationId,
         inbox: message.inbox,
       },
@@ -150,57 +167,43 @@ exports.getConversations = async (req, res) => {
     const userId = req.user.id;
     const { tab = 'messages' } = req.query; // messages, requests, connections
 
-    let conversations;
-
-    if (tab === 'connections') {
-      conversations = await Conversation.find({
-        $or: [
-          { 'participants.user1Id': userId, 'inboxTypes.for_user1': 'connections' },
-          { 'participants.user2Id': userId, 'inboxTypes.for_user2': 'connections' },
+    const conversations = await prisma.conversation.findMany({
+      where: {
+        OR: [
+          { AND: [jsonPath('participants', 'user1Id', userId), jsonPath('inboxTypes', 'for_user1', tab)] },
+          { AND: [jsonPath('participants', 'user2Id', userId), jsonPath('inboxTypes', 'for_user2', tab)] },
         ],
-      }).sort({ updatedAt: -1 });
-    } else if (tab === 'requests') {
-      conversations = await Conversation.find({
-        $or: [
-          { 'participants.user1Id': userId, 'inboxTypes.for_user1': 'requests' },
-          { 'participants.user2Id': userId, 'inboxTypes.for_user2': 'requests' },
-        ],
-      }).sort({ updatedAt: -1 });
-    } else {
-      // messages tab (default)
-      conversations = await Conversation.find({
-        $or: [
-          { 'participants.user1Id': userId, 'inboxTypes.for_user1': 'messages' },
-          { 'participants.user2Id': userId, 'inboxTypes.for_user2': 'messages' },
-        ],
-      }).sort({ updatedAt: -1 });
-    }
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
 
     // Format conversations for frontend
     const formattedConversations = await Promise.all(conversations.map(async (conv) => {
-      const isUser1 = conv.participants.user1Id === userId;
-      const inboxType = isUser1 ? conv.inboxTypes.for_user1 : conv.inboxTypes.for_user2;
-      const isAccepted = isUser1 ? conv.isAccepted.by_user1 : conv.isAccepted.by_user2;
+      const isUser1 = conv.participants?.user1Id === userId;
+      const inboxType = isUser1 ? conv.inboxTypes?.for_user1 : conv.inboxTypes?.for_user2;
+      const isAccepted = isUser1 ? conv.isAccepted?.by_user1 : conv.isAccepted?.by_user2;
       const otherUser = isUser1
         ? {
-            id: conv.participants.user2Id,
-            name: conv.participants.user2Name,
-            username: conv.participants.user2Username,
-            profilePictureUrl: conv.participants.user2ProfilePictureUrl,
-            accountType: conv.participants.user2AccountType,
+            id: conv.participants?.user2Id,
+            name: conv.participants?.user2Name,
+            username: conv.participants?.user2Username,
+            profilePictureUrl: conv.participants?.user2ProfilePictureUrl,
+            accountType: conv.participants?.user2AccountType,
           }
         : {
-            id: conv.participants.user1Id,
-            name: conv.participants.user1Name,
-            username: conv.participants.user1Username,
-            profilePictureUrl: conv.participants.user1ProfilePictureUrl,
-            accountType: conv.participants.user1AccountType,
+            id: conv.participants?.user1Id,
+            name: conv.participants?.user1Name,
+            username: conv.participants?.user1Username,
+            profilePictureUrl: conv.participants?.user1ProfilePictureUrl,
+            accountType: conv.participants?.user1AccountType,
           };
 
-      const unreadCount = await Message.countDocuments({
-        conversationId: conv.conversationId,
-        receiverId: userId,
-        isRead: false,
+      const unreadCount = await prisma.message.count({
+        where: {
+          conversationId: conv.conversationId,
+          receiverId: userId,
+          isRead: false,
+        },
       });
 
       return {
@@ -233,15 +236,17 @@ exports.getMessages = async (req, res) => {
     const { conversationId } = req.params;
     const { limit = 50, skip = 0 } = req.query;
 
-    const messages = await Message.find({ conversationId })
-      .sort({ createdAt: -1 })
-      .limit(parseInt(limit))
-      .skip(parseInt(skip));
+    const messages = await prisma.message.findMany({
+      where: { conversationId: String(conversationId) },
+      orderBy: { createdAt: 'desc' },
+      take: parseInt(limit, 10) || 50,
+      skip: parseInt(skip, 10) || 0,
+    });
 
     // Mark messages as read
-    await Message.updateMany(
-      { conversationId, receiverId: userId, isRead: false },
-      { isRead: true, readAt: new Date() }
+    await prisma.message.updateMany(
+      { where: { conversationId: String(conversationId), receiverId: userId, isRead: false },
+        data: { isRead: true, readAt: new Date() } }
     );
 
     res.status(200).json({
@@ -260,34 +265,36 @@ exports.acceptMessageRequest = async (req, res) => {
     const userId = req.user.id;
     const { conversationId } = req.params;
 
-    const conversation = await Conversation.findOne({ conversationId });
+    const conversation = await prisma.conversation.findUnique({ where: { conversationId: String(conversationId) } });
 
     if (!conversation) {
       return res.status(404).json({ message: 'Conversation not found' });
     }
 
-    const isUser1 = conversation.participants.user1Id === userId;
+    const isUser1 = conversation.participants?.user1Id === userId;
 
+    const inboxTypes = { ...(conversation.inboxTypes || {}) };
+    const isAccepted = { ...(conversation.isAccepted || {}) };
     if (isUser1) {
-      conversation.isAccepted.by_user1 = true;
-      conversation.inboxTypes.for_user1 = 'messages';
+      isAccepted.by_user1 = true;
+      inboxTypes.for_user1 = 'messages';
     } else {
-      conversation.isAccepted.by_user2 = true;
-      conversation.inboxTypes.for_user2 = 'messages';
+      isAccepted.by_user2 = true;
+      inboxTypes.for_user2 = 'messages';
     }
 
     // Update all messages in this conversation from requests to messages
-    await Message.updateMany(
-      { conversationId, receiverId: userId, inbox: 'requests' },
-      { inbox: 'messages', isAccepted: true }
+    await prisma.message.updateMany(
+      { where: { conversationId: String(conversationId), receiverId: userId, inbox: 'requests' },
+        data: { inbox: 'messages', isAccepted: true } }
     );
 
-    await conversation.save();
+    const updated = await updateConversation(conversation, { inboxTypes, isAccepted });
 
     res.status(200).json({
       success: true,
       message: 'Message request accepted',
-      data: conversation,
+      data: updated,
     });
   } catch (error) {
     console.error('Accept message request error:', error);
@@ -298,20 +305,19 @@ exports.acceptMessageRequest = async (req, res) => {
 // Reject/Delete Conversation
 exports.deleteConversation = async (req, res) => {
   try {
-    const userId = req.user.id;
     const { conversationId } = req.params;
 
-    const conversation = await Conversation.findOne({ conversationId });
+    const conversation = await prisma.conversation.findUnique({ where: { conversationId: String(conversationId) } });
 
     if (!conversation) {
       return res.status(404).json({ message: 'Conversation not found' });
     }
 
     // Delete all messages in conversation
-    await Message.deleteMany({ conversationId });
+    await prisma.message.deleteMany({ where: { conversationId: String(conversationId) } });
 
     // Delete conversation
-    await Conversation.deleteOne({ conversationId });
+    await prisma.conversation.delete({ where: { id: conversation.id } });
 
     res.status(200).json({
       success: true,
@@ -328,9 +334,11 @@ exports.getUnreadCount = async (req, res) => {
   try {
     const userId = req.user.id;
 
-    const unreadCount = await Message.countDocuments({
-      receiverId: userId,
-      isRead: false,
+    const unreadCount = await prisma.message.count({
+      where: {
+        receiverId: userId,
+        isRead: false,
+      },
     });
 
     res.status(200).json({
@@ -350,14 +358,13 @@ exports.blockUser = async (req, res) => {
     const { targetUserId } = req.body;
 
     const conversationId = generateConversationId(userId, targetUserId);
-    const conversation = await Conversation.findOne({ conversationId });
+    const conversation = await prisma.conversation.findUnique({ where: { conversationId } });
 
     if (!conversation) {
       return res.status(404).json({ message: 'Conversation not found' });
     }
 
-    conversation.blockedBy = userId;
-    await conversation.save();
+    await updateConversation(conversation, { blockedBy: String(userId) });
 
     res.status(200).json({
       success: true,
@@ -375,33 +382,29 @@ exports.addReaction = async (req, res) => {
     const userId = req.user.id;
     const { messageId, emoji } = req.body;
 
-    const message = await Message.findById(messageId);
+    const message = await prisma.message.findUnique({ where: { id: String(messageId) } });
     if (!message) {
       return res.status(404).json({ message: 'Message not found' });
     }
 
-    // Check if user already reacted with this emoji
-    const existingReaction = message.reactions.find(
+    const reactions = Array.isArray(message.reactions) ? [...message.reactions] : [];
+    const existingIndex = reactions.findIndex(
       (r) => r.userId === userId && r.emoji === emoji
     );
 
-    if (existingReaction) {
-      // Remove reaction if already exists
-      message.reactions = message.reactions.filter(
-        (r) => !(r.userId === userId && r.emoji === emoji)
-      );
+    if (existingIndex >= 0) {
+      reactions.splice(existingIndex, 1);
     } else {
-      // Add new reaction
-      message.reactions.push({ userId, emoji });
+      reactions.push({ userId, emoji });
     }
 
-    await message.save();
+    await prisma.message.update({ where: { id: message.id }, data: { reactions } });
 
     res.status(200).json({
       success: true,
       data: {
-        messageId: message._id,
-        reactions: message.reactions,
+        messageId: message.id,
+        reactions,
       },
     });
   } catch (error) {
@@ -413,23 +416,18 @@ exports.addReaction = async (req, res) => {
 // Mark Message as Read (Explicit)
 exports.markMessageAsRead = async (req, res) => {
   try {
-    const userId = req.user.id;
     const { messageId } = req.params;
 
-    const message = await Message.findByIdAndUpdate(
-      messageId,
-      { isRead: true, readAt: new Date() },
-      { new: true }
-    );
-
-    if (!message) {
-      return res.status(404).json({ message: 'Message not found' });
+    try {
+      const message = await prisma.message.update({
+        where: { id: String(messageId) },
+        data: { isRead: true, readAt: new Date() },
+      });
+      return res.status(200).json({ success: true, data: message });
+    } catch (error) {
+      if (error.code === 'P2025') return res.status(404).json({ message: 'Message not found' });
+      throw error;
     }
-
-    res.status(200).json({
-      success: true,
-      data: message,
-    });
   } catch (error) {
     console.error('Mark as read error:', error);
     res.status(500).json({ message: 'Error marking message as read', error: error.message });
@@ -442,25 +440,26 @@ exports.setTypingIndicator = async (req, res) => {
     const userId = req.user.id;
     const { conversationId, isTyping } = req.body;
 
-    const conversation = await Conversation.findOne({ conversationId });
+    const conversation = await prisma.conversation.findUnique({ where: { conversationId: String(conversationId) } });
     if (!conversation) {
       return res.status(404).json({ message: 'Conversation not found' });
     }
 
-    const isUser1 = conversation.participants.user1Id === userId;
+    const typingIndicators = { ...(conversation.typingIndicators || {}) };
+    const isUser1 = conversation.participants?.user1Id === userId;
     if (isUser1) {
-      conversation.typingIndicators.user1Typing = isTyping;
+      typingIndicators.user1Typing = isTyping;
     } else {
-      conversation.typingIndicators.user2Typing = isTyping;
+      typingIndicators.user2Typing = isTyping;
     }
 
-    await conversation.save();
+    await updateConversation(conversation, { typingIndicators });
 
     res.status(200).json({
       success: true,
       data: {
         conversationId,
-        typingIndicators: conversation.typingIndicators,
+        typingIndicators,
       },
     });
   } catch (error) {
@@ -475,25 +474,26 @@ exports.toggleNotificationMute = async (req, res) => {
     const userId = req.user.id;
     const { conversationId } = req.params;
 
-    const conversation = await Conversation.findOne({ conversationId });
+    const conversation = await prisma.conversation.findUnique({ where: { conversationId: String(conversationId) } });
     if (!conversation) {
       return res.status(404).json({ message: 'Conversation not found' });
     }
 
-    const isUser1 = conversation.participants.user1Id === userId;
+    const muteNotifications = { ...(conversation.muteNotifications || {}) };
+    const isUser1 = conversation.participants?.user1Id === userId;
     if (isUser1) {
-      conversation.muteNotifications.by_user1 = !conversation.muteNotifications.by_user1;
+      muteNotifications.by_user1 = !muteNotifications.by_user1;
     } else {
-      conversation.muteNotifications.by_user2 = !conversation.muteNotifications.by_user2;
+      muteNotifications.by_user2 = !muteNotifications.by_user2;
     }
 
-    await conversation.save();
+    await updateConversation(conversation, { muteNotifications });
 
     res.status(200).json({
       success: true,
       muted: isUser1
-        ? conversation.muteNotifications.by_user1
-        : conversation.muteNotifications.by_user2,
+        ? muteNotifications.by_user1
+        : muteNotifications.by_user2,
     });
   } catch (error) {
     console.error('Toggle mute error:', error);
