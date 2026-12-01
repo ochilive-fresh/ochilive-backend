@@ -47,29 +47,14 @@ const visibilityFilter = (viewer) => {
 };
 
 const getForYouVideos = async (viewer, before) => {
-  const watchedVideos = Array.isArray(viewer?.watchedVideos) ? viewer.watchedVideos.map(String) : [];
-
-  const baseWhere = {
-    ...visibilityFilter(viewer),
-    ...(before ? { createdAt: { lt: before } } : {}),
-  };
-
-  let videos = await prisma.video.findMany({
+  const videos = await prisma.video.findMany({
     where: {
-      ...baseWhere,
-      ...(watchedVideos.length ? { id: { notIn: watchedVideos } } : {}),
+      ...visibilityFilter(viewer),
+      ...(before ? { createdAt: { lt: before } } : {}),
     },
     orderBy: { createdAt: 'desc' },
     take: 50,
   });
-
-  if (!videos.length && watchedVideos.length && !before) {
-    videos = await prisma.video.findMany({
-      where: baseWhere,
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    });
-  }
 
   return enrichFeedVideos(videos.map(toFeedPayload), viewer);
 };
