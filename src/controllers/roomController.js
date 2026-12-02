@@ -109,7 +109,9 @@ const commentPost = async (req, res) => {
   const text = String(req.body.text || '').trim();
   if (!text) return res.status(400).json({ message: 'Enter a comment.' });
   const post = await addRoomComment(req.params.postId, {
-    creatorId: req.user.id, creatorName: req.user.name, text,
+    creatorId: req.user.id, creatorName: req.user.name,
+    creatorUsername: req.user.username || '', creatorProfilePictureUrl: req.user.profilePictureUrl || '',
+    text,
   });
   if (!post) return res.status(404).json({ message: 'Post not found.' });
   res.json({ post });

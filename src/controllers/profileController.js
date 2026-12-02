@@ -46,7 +46,7 @@ const profilePayload = (user, viewerId) => ({
 
 const getProfile = async (req, res) => {
   const username = req.params.username || req.user?.username;
-  const user = await findByUsername(username);
+  const user = await findByUsername(username) || await findById(username);
   if (!user) return res.status(404).json({ message: 'Profile not found.' });
   const viewerId = String(req.user?.id || '');
   const isOwnProfile = viewerId === String(user.id);

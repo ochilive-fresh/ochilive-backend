@@ -165,12 +165,14 @@ const commentOnVideo = async (req, res) => {
       parentCommentId: parent?.commentId || parent?._id?.toString?.() || null,
       userId: req.user.id,
       userName: req.user.name || req.user.username || 'Creator',
+      userUsername: req.user.username || '',
+      userProfilePictureUrl: req.user.profilePictureUrl || '',
       text: cleanedComment,
       createdAt: new Date(),
     };
 
     const updated = await addCommentToVideo(video.id || video._id, commentEntry);
-    await createNotification({ recipientId: updated.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'comment', videoId: updated.id || updated._id?.toString?.(), videoTitle: updated.title, comment: cleanedComment });
+    await createNotification({ recipientId: updated.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'comment', videoId: updated.id || updated._id?.toString?.(), videoTitle: updated.title, comment: cleanedComment, commentId: commentEntry.commentId });
 
     return res.status(201).json({
       message: 'Comment created successfully.',

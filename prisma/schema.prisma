@@ -143,6 +143,7 @@ model Notification {
   videoId                String    @default("")
   videoTitle             String    @default("")
   comment                String    @default("")
+  commentId              String    @default("")
   readAt                 DateTime?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
