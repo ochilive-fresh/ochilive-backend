@@ -1,4 +1,4 @@
-const { listRoomPosts, createRoomPost, toggleRoomLike, addRoomComment, getRoomAds, getFeedVideoAd, findRoomPost } = require('../services/roomStore');
+const { listRoomPosts, createRoomPost, toggleRoomLike, addRoomComment, getRoomAds, getFeedVideoAd, findRoomPost, getTopRoomPosts } = require('../services/roomStore');
 const { getRoomContestData } = require('../services/roomContestStore');
 const {
   listPayoutBanks, getPayoutProfile, savePayoutRecipient,
@@ -23,6 +23,14 @@ const getRoomPosts = async (req, res) => {
   if (!validRooms.includes(roomKey)) return res.status(404).json({ message: 'Room not found.' });
   const [posts, contestData] = await Promise.all([listRoomPosts(roomKey), getRoomContestData()]);
   res.json({ roomKey, posts, ads: getRoomAds(), top: contestData.top, contest: contestData.contest, history: contestData.history });
+};
+
+const getRoomTop = async (req, res) => {
+  const roomKey = String(req.params.roomKey);
+  if (!validRooms.includes(roomKey)) return res.status(404).json({ message: 'Room not found.' });
+  const { contest } = await getRoomContestData();
+  const top = await getTopRoomPosts(roomKey, contest?.startAt, contest?.endAt);
+  res.json({ roomKey, top });
 };
 
 const getFeedAd = (req, res) => res.json({ ad: getFeedVideoAd() });
@@ -108,6 +116,6 @@ const commentPost = async (req, res) => {
 };
 
 module.exports = {
-  getRooms, getRoomPosts, getFeedAd, getPayoutBanks, getPayoutSettings, savePayoutSettings,
+  getRooms, getRoomPosts, getRoomTop, getFeedAd, getPayoutBanks, getPayoutSettings, savePayoutSettings,
   createPost, likePost, commentPost,
 };
