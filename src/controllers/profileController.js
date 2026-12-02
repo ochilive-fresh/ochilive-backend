@@ -143,11 +143,21 @@ const updateProfile = async (req, res) => {
 };
 
 const updateProfilePicture = async (req, res) => {
-  const picture = req.file ? `/uploads/${req.file.filename}` : req.body?.profilePictureUrl;
-  if (!picture) return res.status(400).json({ message: 'A profile picture is required.' });
-  const updated = await updateById(req.user.id, { profilePictureUrl: picture });
-  if (!updated) return res.status(404).json({ message: 'Profile not found.' });
-  return res.json(profilePayload(updated, req.user.id));
+  try {
+    let picture = req.body?.profilePictureUrl;
+    if (req.file?.buffer) {
+      const { uploadBuffer } = require('../services/cloudinaryService');
+      const result = await uploadBuffer(req.file.buffer, { resourceType: 'image', folder: 'ochi-live/profile-pictures' });
+      picture = result.secure_url || result.url;
+    }
+    if (!picture) return res.status(400).json({ message: 'A profile picture is required.' });
+    const updated = await updateById(req.user.id, { profilePictureUrl: picture });
+    if (!updated) return res.status(404).json({ message: 'Profile not found.' });
+    return res.json(profilePayload(updated, req.user.id));
+  } catch (error) {
+    console.error('updateProfilePicture error:', error.message);
+    return res.status(500).json({ message: 'Unable to update your profile picture.' });
+  }
 };
 
 const completeComedyOnboarding = async (req, res) => {

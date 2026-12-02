@@ -8,7 +8,14 @@ const messageRoutes = require('./messageRoutes');
 const roomRoutes = require('./roomRoutes');
 const adminRoutes = require('./adminRoutes');
 const profileController = require('../controllers/profileController');
-const profilePictureUpload = require('multer')({ dest: require('path').join(__dirname, '../uploads') });
+const profilePictureUpload = require('multer')({
+  storage: require('multer').memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (req, file, callback) => {
+    if (/^image\//.test(file.mimetype)) return callback(null, true);
+    return callback(new Error('Only image files are supported.'));
+  },
+});
 const router = express.Router();
 
 router.get('/', (req, res) => {
