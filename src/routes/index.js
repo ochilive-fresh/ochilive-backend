@@ -7,6 +7,7 @@ const videoRoutes = require('./videoRoutes');
 const messageRoutes = require('./messageRoutes');
 const roomRoutes = require('./roomRoutes');
 const adminRoutes = require('./adminRoutes');
+const { runWinnerJob } = require('../controllers/roomController');
 const profileController = require('../controllers/profileController');
 const profilePictureUpload = require('multer')({
   storage: require('multer').memoryStorage(),
@@ -31,6 +32,15 @@ router.post('/auth/forgot-password', requestPasswordReset);
 router.post('/auth/reset-password', resetPassword);
 router.post('/auth/test-email', sendTestEmail);
 router.post('/auth/login', loginUser);
+
+const cronSecret = () => String(process.env.CRON_SECRET || '');
+router.post('/internal/contest-winners/run', (req, res, next) => {
+  const secret = cronSecret();
+  if (!secret) return res.status(503).json({ message: 'Contest winner job is not configured.' });
+  const provided = String(req.get('x-cron-secret') || req.get('authorization')?.replace(/^Bearer\s+/i, '') || '');
+  if (provided !== secret) return res.status(401).json({ message: 'Unauthorized.' });
+  return runWinnerJob(req, res).catch(next);
+});
 router.get('/profile', authenticate, (req, res) => {
   res.json({ message: 'Protected profile route reached.', user: req.user });
 });

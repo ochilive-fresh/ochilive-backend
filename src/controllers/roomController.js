@@ -1,5 +1,6 @@
 const { listRoomPosts, createRoomPost, toggleRoomLike, addRoomComment, getRoomAds, getFeedVideoAd, findRoomPost, getTopRoomPosts } = require('../services/roomStore');
 const { getRoomContestData } = require('../services/roomContestStore');
+const { getRoomWinners, getLatestRoomWinner, runContestWinnerJob } = require('../services/contestWinnerStore');
 const {
   listPayoutBanks, getPayoutProfile, savePayoutRecipient,
   processPendingWinnerPayouts, getPayoutServiceError,
@@ -31,6 +32,25 @@ const getRoomTop = async (req, res) => {
   const { contest } = await getRoomContestData();
   const top = await getTopRoomPosts(roomKey, contest?.startAt, contest?.endAt);
   res.json({ roomKey, top });
+};
+
+const getRoomWinner = async (req, res) => {
+  const roomKey = String(req.params.roomKey);
+  if (!validRooms.includes(roomKey)) return res.status(404).json({ message: 'Room not found.' });
+  const winner = await getLatestRoomWinner(roomKey);
+  res.json({ winner });
+};
+
+const getRoomWinnerHistory = async (req, res) => {
+  const roomKey = String(req.params.roomKey);
+  if (!validRooms.includes(roomKey)) return res.status(404).json({ message: 'Room not found.' });
+  const winners = await getRoomWinners(roomKey, 12);
+  res.json({ winners });
+};
+
+const runWinnerJob = async (req, res) => {
+  const results = await runContestWinnerJob();
+  res.json({ success: true, ...results });
 };
 
 const getFeedAd = (req, res) => res.json({ ad: getFeedVideoAd() });
@@ -118,6 +138,6 @@ const commentPost = async (req, res) => {
 };
 
 module.exports = {
-  getRooms, getRoomPosts, getRoomTop, getFeedAd, getPayoutBanks, getPayoutSettings, savePayoutSettings,
+  getRooms, getRoomPosts, getRoomTop, getRoomWinner, getRoomWinnerHistory, runWinnerJob, getFeedAd, getPayoutBanks, getPayoutSettings, savePayoutSettings,
   createPost, likePost, commentPost,
 };

@@ -27,6 +27,8 @@ const formatVideo = (video) => ({
   views: Number(video.views || 0),
   likes: Number(video.likes || 0),
   comments: Number(video.comments || 0),
+  shares: Number(video.shares || 0),
+  isPinned: video.isPinned === true,
   likedBy: Array.isArray(video.likedBy) ? video.likedBy : [],
   commentThread: Array.isArray(video.commentThread) ? video.commentThread.map((comment) => ({
     ...comment,
@@ -82,6 +84,25 @@ const recordVideoWatch = async (req, res) => {
     if (error.status === 404) return res.status(404).json({ message: 'Video not found.' });
     console.error('recordVideoWatch error:', error.message);
     return res.status(500).json({ message: 'Unable to save watch history.' });
+  }
+};
+
+const recordSeenPosts = async (req, res) => {
+  try {
+    const postIds = Array.isArray(req.body?.postIds)
+      ? [...new Set(req.body.postIds.map((id) => String(id || '').trim()).filter(Boolean))].slice(0, 500)
+      : [];
+    if (!postIds.length) return res.json({ success: true, count: 0 });
+
+    const userId = String(req.user?.id || '');
+    await prisma.seenPost.createMany({
+      data: postIds.map((postId) => ({ userId, postId })),
+      skipDuplicates: true,
+    });
+    return res.json({ success: true, count: postIds.length });
+  } catch (error) {
+    console.error('recordSeenPosts error:', error.message);
+    return res.status(500).json({ message: 'Unable to save seen posts.' });
   }
 };
 
@@ -195,12 +216,16 @@ const reshareVideo = async (req, res) => {
       update: {},
       create: { userId: String(req.user.id), postId },
     });
+    const reshared = await prisma.video.update({
+      where: { id: postId },
+      data: { shares: { increment: 1 } },
+    });
     await createNotification({ recipientId: video.creatorId, actorId: req.user.id, actorName: req.user.name, actorUsername: req.user.username, actorProfilePictureUrl: req.user.profilePictureUrl, type: 'reshare', videoId: postId, videoTitle: video.title });
 
     return res.json({
       message: 'Post reshared.',
       reshared: true,
-      video: formatVideo(video),
+      video: formatVideo(reshared),
     });
   } catch (error) {
     return res.status(error.status || 500).json({ message: error.message || 'Unable to reshare video.' });
@@ -234,6 +259,7 @@ const getSavedVideos = async (req, res) => {
 module.exports = {
   incrementViews,
   recordVideoWatch,
+  recordSeenPosts,
   deleteVideoPost,
   updateVideoPost,
   likeVideo,

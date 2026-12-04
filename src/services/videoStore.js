@@ -5,7 +5,7 @@ const makeId = () => `video_${Date.now()}_${Math.random().toString(36).slice(2, 
 const normalizeVideo = (video = {}) => {
   const createdAt = video.createdAt ? new Date(video.createdAt) : new Date();
   const id = video.id || video._id?.toString?.() || makeId();
-  const status = ['published', 'queued', 'draft'].includes(video.status) ? video.status : 'published';
+  const status = ['published', 'queued', 'draft', 'hidden'].includes(video.status) ? video.status : 'published';
 
   return {
     ...video,
@@ -21,6 +21,8 @@ const normalizeVideo = (video = {}) => {
     views: Number(video.views || 0),
     likes: Number(video.likes || 0),
     comments: Number(video.comments || 0),
+    shares: Number(video.shares || 0),
+    isPinned: video.isPinned === true,
     likedBy: Array.isArray(video.likedBy) ? video.likedBy.map(String) : [],
     commentThread: Array.isArray(video.commentThread) ? video.commentThread.map((comment) => ({
       ...comment,
@@ -82,7 +84,7 @@ const listPublishedVideos = async () => {
 const listVideosByCreator = async (creatorId) => {
   const videos = await prisma.video.findMany({
     where: { creatorId: String(creatorId), status: { in: ['published', 'queued'] } },
-    orderBy: { createdAt: 'desc' },
+    orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
   });
   return videos.map(normalizeVideo);
 };

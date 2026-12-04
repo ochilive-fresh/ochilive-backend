@@ -2,7 +2,7 @@ const express = require('express');
 const authenticate = require('../middleware/authGuard');
 const optionalAuth = require('../middleware/optionalAuthGuard');
 const {
-  getRooms, getRoomPosts, getRoomTop, getFeedAd, getPayoutBanks, getPayoutSettings, savePayoutSettings,
+  getRooms, getRoomPosts, getRoomTop, getRoomWinner, getRoomWinnerHistory, getFeedAd, getPayoutBanks, getPayoutSettings, savePayoutSettings,
   createPost, likePost, commentPost,
 } = require('../controllers/roomController');
 
@@ -13,6 +13,8 @@ router.get('/payout/banks', authenticate, getPayoutBanks);
 router.get('/payout/settings', authenticate, getPayoutSettings);
 router.put('/payout/settings', authenticate, savePayoutSettings);
 router.get('/:roomKey/top', optionalAuth, getRoomTop);
+router.get('/:roomKey/winner', optionalAuth, getRoomWinner);
+router.get('/:roomKey/winners', optionalAuth, getRoomWinnerHistory);
 router.get('/:roomKey/posts', optionalAuth, getRoomPosts);
 router.post('/:roomKey/posts', authenticate, createPost);
 router.post('/posts/:postId/like', authenticate, likePost);

@@ -41,11 +41,20 @@ const normalizeRound = (round, now) => {
   };
 };
 
-const ensureRound = async (startAt, endAt) => prisma.roomContestRound.upsert({
-  where: { startAt },
-  update: {},
-  create: { startAt, endAt, status: 'active', prizeAmount: 7, prizeCurrency: 'USD' },
-});
+const ensureRound = async (startAt, endAt) => {
+  try {
+    return await prisma.roomContestRound.upsert({
+      where: { startAt },
+      update: {},
+      create: { startAt, endAt, status: 'active', prizeAmount: 7, prizeCurrency: 'USD' },
+    });
+  } catch (error) {
+    if (error?.code === 'P2002') {
+      return prisma.roomContestRound.findUnique({ where: { startAt } });
+    }
+    throw error;
+  }
+};
 
 const completeRound = async (round, posts, endAt, now) => {
   if (round.status !== 'active' || endAt > now) return round;

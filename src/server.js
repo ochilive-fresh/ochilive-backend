@@ -11,6 +11,14 @@ const prisma = require('./db/prisma');
 const apiRoutes = require('./routes');
 
 const app = express();
+
+process.on('unhandledRejection', (error) => {
+  console.error('Unhandled promise rejection:', error?.message || error);
+});
+process.on('uncaughtException', (error) => {
+  console.error('Uncaught exception:', error?.message || error);
+});
+
 app.use('/uploads', express.static(require('path').join(__dirname, 'uploads')));
 app.use(express.json());
 

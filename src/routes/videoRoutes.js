@@ -10,6 +10,7 @@ const { getVideoThumbnailUrl, getOptimizedMediaUrl, uploadBuffer } = require('..
 const {
   incrementViews,
   recordVideoWatch,
+  recordSeenPosts,
   deleteVideoPost,
   updateVideoPost,
   likeVideo,
@@ -203,6 +204,7 @@ router.post('/live/rooms/:id/viewer-token', authenticate, issueViewerToken);
 router.post('/live/rooms/:id/participants/remove', authenticate, removeLiveParticipant);
 router.post('/:id/view', incrementViews);
 router.post('/:id/watch', authenticate, recordVideoWatch);
+router.post('/seen', authenticate, recordSeenPosts);
 router.delete('/:id', authenticate, deleteVideoPost);
 router.patch('/:id', authenticate, updateVideoPost);
 router.post('/:id/like', authenticate, likeVideo);

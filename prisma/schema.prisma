@@ -49,6 +49,8 @@ model Video {
   views         Int      @default(0)
   likes         Int      @default(0)
   comments      Int      @default(0)
+  shares        Int      @default(0)
+  isPinned      Boolean  @default(false)
   likedBy       String[] @default([])
   commentThread Json     @default("[]")
   allowComments Boolean  @default(true)
@@ -144,6 +146,8 @@ model Notification {
   videoTitle             String    @default("")
   comment                String    @default("")
   commentId              String    @default("")
+  roomKey                String    @default("")
+  roomPostId             String    @default("")
   readAt                 DateTime?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
@@ -233,6 +237,48 @@ model RoomContestRound {
   @@index([endAt])
 }
 
+model ContestWinner {
+  id               String   @id @default(cuid())
+  room             String
+  weekStart        DateTime
+  weekEnd          DateTime
+  postId           String   @default("")
+  userId           String   @default("")
+  userName         String   @default("")
+  userUsername     String   @default("")
+  userAvatar       String   @default("")
+  likesCount       Int      @default(0)
+  prizeAmount      Float    @default(7)
+  prizeCurrency    String   @default("USD")
+  postText         String   @default("")
+  postMediaUrl     String   @default("")
+  postThumbnailUrl String   @default("")
+  postMediaType    String   @default("text")
+  notifiedAt       DateTime?
+  createdAt        DateTime @default(now())
+
+  @@unique([room, weekStart])
+  @@index([room, weekEnd])
+}
+
+model AdminActionLog {
+  id            String   @id @default(cuid())
+  adminId       String
+  adminName     String   @default("")
+  adminUsername String   @default("")
+  targetType    String
+  targetId      String   @default("")
+  action        String
+  metric        String   @default("")
+  previousValue Int?
+  newValue      Int?
+  details       Json     @default("{}")
+  createdAt     DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([targetType, targetId])
+}
+
 model SavedVideo {
   id        String   @id @default(cuid())
   userId    String
@@ -240,6 +286,16 @@ model SavedVideo {
   createdAt DateTime @default(now())
 
   @@unique([userId, videoId])
+  @@index([userId])
+}
+
+model SeenPost {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String
+  seenAt    DateTime @default(now())
+
+  @@unique([userId, postId])
   @@index([userId])
 }
 

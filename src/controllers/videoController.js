@@ -8,7 +8,24 @@ const toFeedPayload = (video) => ({
   createdAt: video.createdAt ? new Date(video.createdAt).toISOString() : undefined,
 });
 
-const enrichFeedVideos = async (videos, viewer) => Promise.all(videos.map(async (video) => {
+const getSeenPostIds = async (viewer) => {
+  const viewerId = String(viewer?.id || '');
+  if (!viewerId) return new Set();
+  const rows = await prisma.seenPost.findMany({
+    where: { userId: viewerId },
+    select: { postId: true },
+  });
+  return new Set(rows.map((row) => String(row.postId)));
+};
+
+const orderUnseenFirst = (videos) => [
+  ...videos.filter((video) => !video.seen),
+  ...videos.filter((video) => video.seen),
+];
+
+const enrichFeedVideos = async (videos, viewer) => {
+  const seenPostIds = await getSeenPostIds(viewer);
+  return Promise.all(videos.map(async (video) => {
   const creator = video.creatorId ? await findById(video.creatorId) : null;
   const followingIds = Array.isArray(viewer?.followingIds) ? viewer.followingIds.map(String) : [];
   const watchedVideos = Array.isArray(viewer?.watchedVideos) ? viewer.watchedVideos.map(String) : [];
@@ -33,8 +50,10 @@ const enrichFeedVideos = async (videos, viewer) => Promise.all(videos.map(async 
     liked: Boolean(viewerId && likedBy.includes(viewerId)),
     watched: watchedVideos.includes(videoId),
     completed: completedVideoIds.includes(videoId),
+    seen: seenPostIds.has(videoId),
   };
-}));
+  }));
+};
 
 const visibilityFilter = (viewer) => {
   const followingIds = Array.isArray(viewer?.followingIds) ? viewer.followingIds.map(String) : [];
@@ -46,17 +65,58 @@ const visibilityFilter = (viewer) => {
   return { status: 'published', OR: or };
 };
 
-const getForYouVideos = async (viewer, before) => {
-  const videos = await prisma.video.findMany({
-    where: {
-      ...visibilityFilter(viewer),
-      ...(before ? { createdAt: { lt: before } } : {}),
-    },
+const FEED_PAGE_SIZE = 50;
+
+const getForYouVideos = async (viewer, cursors = {}) => {
+  const seenPostIds = await getSeenPostIds(viewer);
+  const seenList = [...seenPostIds];
+  const base = visibilityFilter(viewer);
+  const unseenCursor = cursors.unseen || null;
+  const seenCursor = cursors.seen || null;
+
+  const unseenWhere = {
+    ...base,
+    ...(seenList.length ? { id: { notIn: seenList } } : {}),
+    ...(unseenCursor ? { createdAt: { lt: unseenCursor } } : {}),
+  };
+  const seenWhere = {
+    ...base,
+    id: { in: seenList },
+    ...(seenCursor ? { createdAt: { lt: seenCursor } } : {}),
+  };
+
+  const unseen = await prisma.video.findMany({
+    where: unseenWhere,
     orderBy: { createdAt: 'desc' },
-    take: 50,
+    take: FEED_PAGE_SIZE,
   });
 
-  return enrichFeedVideos(videos.map(toFeedPayload), viewer);
+  let seen = [];
+  let fetchedSeen = false;
+  if (unseen.length < FEED_PAGE_SIZE) {
+    fetchedSeen = true;
+    seen = await prisma.video.findMany({
+      where: seenWhere,
+      orderBy: { createdAt: 'desc' },
+      take: FEED_PAGE_SIZE - unseen.length,
+    });
+  }
+
+  const combined = [...unseen, ...seen];
+  const items = await enrichFeedVideos(combined.map(toFeedPayload), viewer);
+
+  const nextUnseen = unseen.length === FEED_PAGE_SIZE ? unseen[unseen.length - 1].createdAt : null;
+  const nextSeen = fetchedSeen
+    ? (seen.length === FEED_PAGE_SIZE - unseen.length && seen.length > 0 ? seen[seen.length - 1].createdAt : null)
+    : seenCursor;
+
+  return {
+    items: orderUnseenFirst(items),
+    nextCursor: nextUnseen || nextSeen ? {
+      unseen: nextUnseen ? new Date(nextUnseen).toISOString() : null,
+      seen: nextSeen ? new Date(nextSeen).toISOString() : null,
+    } : null,
+  };
 };
 
 const getFollowingVideos = async (userId) => {
@@ -68,7 +128,7 @@ const getFollowingVideos = async (userId) => {
     take: 25,
   });
 
-  return enrichFeedVideos(videos.map(toFeedPayload), { id: userId });
+  return orderUnseenFirst(await enrichFeedVideos(videos.map(toFeedPayload), { id: userId }));
 };
 
 const getRecentLiveRooms = async () => {
@@ -108,7 +168,7 @@ const getRecentLiveRooms = async () => {
 const getTrendingVideos = async (viewer) => {
   const videos = await prisma.video.findMany({
     where: visibilityFilter(viewer),
-    orderBy: [{ likes: 'desc' }, { views: 'desc' }, { createdAt: 'desc' }],
+    orderBy: [{ isPinned: 'desc' }, { likes: 'desc' }, { views: 'desc' }, { createdAt: 'desc' }],
     take: 25,
   });
 
@@ -135,6 +195,24 @@ const getVideoFeed = async (req, res) => {
       return res.json(payload);
     }
 
+    if (selectedMode === 'for_you') {
+      let cursors = {};
+      if (req.query.cursor) {
+        try {
+          const parsed = JSON.parse(req.query.cursor);
+          const toDate = (value) => {
+            const date = value ? new Date(value) : null;
+            return date && Number.isFinite(date.getTime()) ? date : null;
+          };
+          cursors = { unseen: toDate(parsed?.unseen), seen: toDate(parsed?.seen) };
+        } catch {
+          return res.status(400).json({ message: 'A valid feed cursor is required.' });
+        }
+      }
+      const payload = await getForYouVideos(req.user, cursors);
+      return res.json(payload);
+    }
+
     if (selectedMode === 'following') {
       const followingIds = Array.isArray(req.user?.followingIds) ? req.user.followingIds.map(String) : [];
       const viewerId = String(req.user?.id || '');
@@ -156,11 +234,10 @@ const getVideoFeed = async (req, res) => {
         take: 25,
       });
 
-      return res.json(await enrichFeedVideos(videos.map(toFeedPayload), req.user));
+      return res.json(orderUnseenFirst(await enrichFeedVideos(videos.map(toFeedPayload), req.user)));
     }
 
-    const payload = await getForYouVideos(req.user, before);
-    return res.json(payload);
+    return res.status(400).json({ message: 'Unsupported feed mode.' });
   } catch (error) {
     console.error('Error fetching video feed:', error.message);
     return res.status(500).json({ message: 'Unable to load video feed at this time.' });
