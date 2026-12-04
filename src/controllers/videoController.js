@@ -11,11 +11,16 @@ const toFeedPayload = (video) => ({
 const getSeenPostIds = async (viewer) => {
   const viewerId = String(viewer?.id || '');
   if (!viewerId) return new Set();
-  const rows = await prisma.seenPost.findMany({
-    where: { userId: viewerId },
-    select: { postId: true },
-  });
-  return new Set(rows.map((row) => String(row.postId)));
+  try {
+    const rows = await prisma.seenPost.findMany({
+      where: { userId: viewerId },
+      select: { postId: true },
+    });
+    return new Set(rows.map((row) => String(row.postId)));
+  } catch (error) {
+    console.error('Unable to load seen posts; continuing without seen ordering:', error);
+    return new Set();
+  }
 };
 
 const orderUnseenFirst = (videos) => [
@@ -23,16 +28,23 @@ const orderUnseenFirst = (videos) => [
   ...videos.filter((video) => video.seen),
 ];
 
-const enrichFeedVideos = async (videos, viewer) => {
-  const seenPostIds = await getSeenPostIds(viewer);
+const enrichFeedVideos = async (videos, viewer, seenPostIds = null) => {
+  const resolvedSeenPostIds = seenPostIds || await getSeenPostIds(viewer);
   return Promise.all(videos.map(async (video) => {
-  const creator = video.creatorId ? await findById(video.creatorId) : null;
   const followingIds = Array.isArray(viewer?.followingIds) ? viewer.followingIds.map(String) : [];
   const watchedVideos = Array.isArray(viewer?.watchedVideos) ? viewer.watchedVideos.map(String) : [];
   const completedVideoIds = Array.isArray(viewer?.completedVideoIds) ? viewer.completedVideoIds.map(String) : [];
   const videoId = String(video.id || video._id || '');
   const viewerId = String(viewer?.id || '');
   const likedBy = Array.isArray(video.likedBy) ? video.likedBy.map(String) : [];
+  let creator = null;
+  if (video.creatorId) {
+    try {
+      creator = await findById(video.creatorId);
+    } catch (error) {
+      console.error('Unable to load feed creator details; continuing with defaults:', error);
+    }
+  }
   const safeVideo = { ...video };
   delete safeVideo.likedBy;
   if (Array.isArray(safeVideo.commentThread)) {
@@ -50,7 +62,7 @@ const enrichFeedVideos = async (videos, viewer) => {
     liked: Boolean(viewerId && likedBy.includes(viewerId)),
     watched: watchedVideos.includes(videoId),
     completed: completedVideoIds.includes(videoId),
-    seen: seenPostIds.has(videoId),
+    seen: resolvedSeenPostIds.has(videoId),
   };
   }));
 };
@@ -103,7 +115,7 @@ const getForYouVideos = async (viewer, cursors = {}) => {
   }
 
   const combined = [...unseen, ...seen];
-  const items = await enrichFeedVideos(combined.map(toFeedPayload), viewer);
+  const items = await enrichFeedVideos(combined.map(toFeedPayload), viewer, seenPostIds);
 
   const nextUnseen = unseen.length === FEED_PAGE_SIZE ? unseen[unseen.length - 1].createdAt : null;
   const nextSeen = fetchedSeen
@@ -239,7 +251,7 @@ const getVideoFeed = async (req, res) => {
 
     return res.status(400).json({ message: 'Unsupported feed mode.' });
   } catch (error) {
-    console.error('Error fetching video feed:', error.message);
+    console.error('Error fetching video feed:', error);
     return res.status(500).json({ message: 'Unable to load video feed at this time.' });
   }
 };

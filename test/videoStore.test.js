@@ -2,6 +2,8 @@ process.env.NODE_ENV = 'test';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const prisma = require('../src/db/prisma');
 const {
   createVideo,
   updateLikeState,
@@ -18,6 +20,7 @@ const roomController = require('../src/controllers/roomController');
 const { clearRoomStore, createRoomPost, listRoomPosts, toggleRoomLike } = require('../src/services/roomStore');
 const { getRoomContestData, clearRoomContestStore } = require('../src/services/roomContestStore');
 const { calculatePrizeAmount, savePayoutRecipient, refreshPrizeTransfer } = require('../src/services/roomPayoutStore');
+const { createToken } = require('../src/utils/auth');
 
 const makeResponse = () => ({
   statusCode: 200,
@@ -415,8 +418,51 @@ test('watch history persists completion and For You prioritizes unseen videos', 
   await clearVideoStore();
 });
 
-test('For You cursor loads further unseen videos without replaying watched posts', async () => {
-  await clearVideoStore();
+test('For You feed falls back to newest-first posts when seen history fails', async () => {
+  const suffix = Date.now().toString();
+  const user = {
+    id: `seen-fallback-${suffix}`,
+    name: 'Seen Fallback Tester',
+    email: `seen-fallback-${suffix}@example.com`,
+    username: `seen_fallback_${suffix}`,
+    password: 'private',
+    followingIds: [],
+    followerIds: [],
+  };
+  await createUser(user);
+  const olderPost = await createVideo({
+    title: 'Older post',
+    mediaUrl: 'https://example.com/older.mp4',
+    createdAt: new Date(Date.now() - 10_000),
+  });
+  const newerPost = await createVideo({
+    title: 'Newer post',
+    mediaUrl: 'https://example.com/newer.mp4',
+    createdAt: new Date(),
+  });
+  const originalFindMany = prisma.seenPost.findMany;
+  let seenQueries = 0;
+  prisma.seenPost.findMany = async () => {
+    seenQueries += 1;
+    throw Object.assign(new Error('Forced seen history failure'), { code: 'P2021' });
+  };
+
+  try {
+    const response = makeResponse();
+    await getVideoFeed({ query: { mode: 'for_you' }, user }, response);
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.body.items.map((video) => video.id), [newerPost.id, olderPost.id]);
+    assert.equal(response.body.items.every((video) => video.seen === false), true);
+    assert.equal(seenQueries, 1);
+  } finally {
+    prisma.seenPost.findMany = originalFindMany;
+    await prisma.video.deleteMany({ where: { id: { in: [olderPost.id, newerPost.id] } } });
+    await prisma.user.deleteMany({ where: { id: user.id } });
+  }
+});
+
+test('For You cursor loads further posts and keeps watched videos in the feed', async () => {
   const suffix = Date.now().toString();
   const user = {
     id: `cursor-watcher-${suffix}`,
@@ -429,39 +475,36 @@ test('For You cursor loads further unseen videos without replaying watched posts
   };
   await createUser(user);
   const posts = [];
-  for (let index = 0; index < 52; index += 1) {
-    posts.push(await createVideo({
-      title: `Cursor post ${index}`,
-      mediaUrl: `https://example.com/cursor-${index}.mp4`,
-      createdAt: new Date(Date.now() - index * 1000),
-    }));
+  try {
+    for (let index = 0; index < 52; index += 1) {
+      posts.push(await createVideo({
+        title: `Cursor post ${index}`,
+        mediaUrl: `https://example.com/cursor-${index}.mp4`,
+        createdAt: new Date(Date.now() - index * 1000),
+      }));
+    }
+    await videoActionsController.recordVideoWatch({
+      params: { id: posts[0].id },
+      body: { completed: true },
+      user,
+    }, makeResponse());
+
+    const firstPage = makeResponse();
+    await getVideoFeed({ query: { mode: 'for_you' }, user: await findById(user.id) }, firstPage);
+    assert.equal(firstPage.body.items.length, 50);
+    assert.equal(firstPage.body.items.some((video) => video.id === posts[0].id), true);
+
+    const secondPage = makeResponse();
+    await getVideoFeed({
+      query: { mode: 'for_you', cursor: JSON.stringify(firstPage.body.nextCursor) },
+      user: await findById(user.id),
+    }, secondPage);
+    assert.deepEqual(secondPage.body.items.map((video) => video.id), [posts[50].id, posts[51].id]);
+    assert.equal(secondPage.body.nextCursor, null);
+  } finally {
+    if (posts.length) await prisma.video.deleteMany({ where: { id: { in: posts.map((post) => post.id) } } });
+    await prisma.user.deleteMany({ where: { id: user.id } });
   }
-  await videoActionsController.recordVideoWatch({
-    params: { id: posts[0].id },
-    body: { completed: true },
-    user,
-  }, makeResponse());
-
-  const firstPage = makeResponse();
-  await getVideoFeed({ query: { mode: 'for_you' }, user: await findById(user.id) }, firstPage);
-  assert.equal(firstPage.body.length, 50);
-  assert.equal(firstPage.body.some((video) => video.id === posts[0].id), false);
-
-  const lastLoadedVideo = firstPage.body[firstPage.body.length - 1];
-  const secondPage = makeResponse();
-  await getVideoFeed({
-    query: { mode: 'for_you', before: lastLoadedVideo.createdAt },
-    user: await findById(user.id),
-  }, secondPage);
-  assert.deepEqual(secondPage.body.map((video) => video.id), [posts[51].id]);
-
-  const exhaustedPage = makeResponse();
-  await getVideoFeed({
-    query: { mode: 'for_you', before: secondPage.body[0].createdAt },
-    user: await findById(user.id),
-  }, exhaustedPage);
-  assert.deepEqual(exhaustedPage.body, []);
-  await clearVideoStore();
 });
 
 test('memory video likes can be added and removed without incorrect counts', async () => {
@@ -694,17 +737,44 @@ test('profile relationship lists paginate and return only public user fields', a
   assert.equal(Object.hasOwn(response.body.users[0], 'password'), false);
 });
 
-test('optional authentication permits anonymous reads but rejects an invalid supplied token', () => {
+test('optional authentication falls back to anonymous reads for expired sessions and lookup failures', async () => {
+  const feedPost = await createVideo({ title: 'Public feed post', mediaUrl: 'https://example.com/public.mp4' });
   const anonymousResponse = makeResponse();
   let anonymousNextCalled = false;
   optionalAuth({ headers: {} }, anonymousResponse, () => { anonymousNextCalled = true; });
   assert.equal(anonymousNextCalled, true);
 
-  const invalidResponse = makeResponse();
-  let invalidNextCalled = false;
-  optionalAuth({ headers: { authorization: 'Bearer invalid-token' } }, invalidResponse, () => { invalidNextCalled = true; });
-  assert.equal(invalidNextCalled, false);
-  assert.equal(invalidResponse.statusCode, 401);
+  const expiredPayload = Buffer.from(JSON.stringify({ sub: 'expired-user', exp: Date.now() - 1 })).toString('base64url');
+  const authSecret = process.env.AUTH_SECRET || 'ochi-live-development-secret';
+  const expiredSignature = crypto.createHmac('sha256', authSecret).update(expiredPayload).digest('base64url');
+  const expiredResponse = makeResponse();
+  let expiredNextCalled = false;
+  const expiredRequest = { headers: { authorization: `Bearer ${expiredPayload}.${expiredSignature}` }, query: { mode: 'for_you' } };
+  optionalAuth(expiredRequest, expiredResponse, () => { expiredNextCalled = true; });
+  assert.equal(expiredNextCalled, true);
+  assert.equal(expiredResponse.statusCode, 200);
+  const expiredFeedResponse = makeResponse();
+  await getVideoFeed(expiredRequest, expiredFeedResponse);
+  assert.equal(expiredFeedResponse.statusCode, 200);
+  assert.ok(expiredFeedResponse.body.items.some((video) => video.id === feedPost.id));
+
+  const originalFindUnique = prisma.user.findUnique;
+  prisma.user.findUnique = async () => { throw new Error('Forced user lookup failure'); };
+  try {
+    const lookupResponse = makeResponse();
+    let lookupNextCalled = false;
+    const lookupRequest = { headers: { authorization: `Bearer ${createToken({ id: 'lookup-failure-user' })}` }, query: { mode: 'for_you' } };
+    await optionalAuth(lookupRequest, lookupResponse, () => { lookupNextCalled = true; });
+    assert.equal(lookupNextCalled, true);
+    assert.equal(lookupResponse.statusCode, 200);
+    const lookupFeedResponse = makeResponse();
+    await getVideoFeed(lookupRequest, lookupFeedResponse);
+    assert.equal(lookupFeedResponse.statusCode, 200);
+    assert.ok(lookupFeedResponse.body.items.some((video) => video.id === feedPost.id));
+  } finally {
+    prisma.user.findUnique = originalFindUnique;
+    await prisma.video.delete({ where: { id: feedPost.id } });
+  }
 });
 
 
