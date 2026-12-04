@@ -19,12 +19,12 @@
     "multer": "^2.0.2",
     "nodemailer": "^7.0.1",
     "pg": "^8.23.1",
+    "prisma": "^6.19.3",
     "socket.io": "^4.8.3"
   },
   "devDependencies": {
     "embedded-postgres": "^19.0.0-beta.20",
-    "nodemon": "^2.0.22",
-    "prisma": "^6.19.3"
+    "nodemon": "^2.0.22"
   },
   "author": "",
   "license": "MIT"

@@ -227,7 +227,7 @@ exports.listContent = async (req, res) => {
     ]);
     return res.json({ videos: videos.map(normalizeAdminVideo), hasMore: skip + safeLimit < total, page: safePage });
   } catch (error) {
-    console.error('Admin content list failed:', error.message);
+    console.error('Admin content list failed:', error?.code, error?.message, error?.meta || '');
     return res.status(500).json({ message: 'Unable to load content right now.' });
   }
 };
