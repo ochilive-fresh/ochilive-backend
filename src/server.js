@@ -30,6 +30,7 @@ const normalizeOrigins = (value) => {
     .filter(Boolean);
 };
 
+
 const getAllowedOrigins = () => {
   const configuredOrigins = [
     ...normalizeOrigins(process.env.CORS_ORIGIN),
@@ -73,6 +74,14 @@ app.get('/healthz', (req, res) => {
 });
 
 app.use('/api', apiRoutes);
+
+app.use('/api', (error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  console.error(`API ${req.method} ${req.originalUrl} failed:`, error);
+  const status = Number(error.status) >= 400 && Number(error.status) < 600 ? Number(error.status) : 500;
+  const expose = status < 500 && typeof error.message === 'string' && error.message;
+  return res.status(status).json({ message: expose || 'Something went wrong on our side. Please try again.' });
+});
 
 const server = createServer(app);
 const io = new Server(server, {

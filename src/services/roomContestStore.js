@@ -107,13 +107,17 @@ const getRoomContestData = async (now = new Date()) => {
     let round = await ensureRound(new Date(startAt), endAt);
     if (endAt <= now) {
       round = await completeRound(round, posts, endAt, now);
-      if (round.winnerCreatorId && round.payoutStatus === 'pending' && !round.payoutReference && process.env.PAYSTACK_SECRET_KEY) {
-        const payoutProfile = await getPayoutProfile(round.winnerCreatorId);
-        if (payoutProfile?.configured && (payoutProfile.currency !== 'NGN' || Number(process.env.USD_TO_NGN_RATE) > 0)) {
-          await requestPrizeTransfer(round, payoutProfile);
+      try {
+        if (round.winnerCreatorId && round.payoutStatus === 'pending' && !round.payoutReference && process.env.PAYSTACK_SECRET_KEY) {
+          const payoutProfile = await getPayoutProfile(round.winnerCreatorId);
+          if (payoutProfile?.configured && (payoutProfile.currency !== 'NGN' || Number(process.env.USD_TO_NGN_RATE) > 0)) {
+            await requestPrizeTransfer(round, payoutProfile);
+          }
         }
+        round = await refreshPrizeTransfer(round);
+      } catch (payoutError) {
+        console.warn('Prize payout check failed for contest round', roundId(round), payoutError?.message || payoutError);
       }
-      round = await refreshPrizeTransfer(round);
     }
     rounds.push(normalizeRound(round, now));
   }

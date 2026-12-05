@@ -8,6 +8,7 @@ const messageRoutes = require('./messageRoutes');
 const roomRoutes = require('./roomRoutes');
 const adRoutes = require('./adRoutes');
 const adminRoutes = require('./adminRoutes');
+const { wrapRouter } = require('../utils/asyncHandler');
 const { runWinnerJob } = require('../controllers/roomController');
 const profileController = require('../controllers/profileController');
 const profilePictureUpload = require('multer')({
@@ -46,6 +47,8 @@ router.get('/profile', authenticate, (req, res) => {
   res.json({ message: 'Protected profile route reached.', user: req.user });
 });
 
+[dashboardRoutes, videoRoutes, messageRoutes, roomRoutes, adRoutes, adminRoutes].forEach(wrapRouter);
+
 router.use('/dashboard', dashboardRoutes);
 router.use('/videos', videoRoutes);
 router.use('/messages', messageRoutes);
@@ -65,5 +68,7 @@ router.post('/profile/me/comedy-onboarding', authenticate, profileController.com
 router.post('/profiles/:username/follow', authenticate, profileController.followProfile);
 router.delete('/profiles/:username/follow', authenticate, profileController.unfollowProfile);
 router.post('/profiles/:username/rating', authenticate, profileController.rateProfile);
+
+wrapRouter(router);
 
 module.exports = router;

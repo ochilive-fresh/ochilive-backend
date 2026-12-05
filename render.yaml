@@ -4,7 +4,7 @@ services:
     env: node
     region: oregon
     plan: free
-    buildCommand: npm ci && npx prisma generate
+    buildCommand: npm ci && npx prisma generate && npx prisma db push --skip-generate
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:

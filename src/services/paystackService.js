@@ -8,6 +8,7 @@ const paystackRequest = async (path, options = {}) => {
 
   const response = await fetch(`${PAYSTACK_URL}${path}`, {
     ...options,
+    signal: options.signal || AbortSignal.timeout(15000),
     headers: {
       Authorization: `Bearer ${secretKey}`,
       'Content-Type': 'application/json',

@@ -7,15 +7,20 @@ const NOTIFICATION_FIELDS = [
 ];
 
 const createNotification = async (notification) => {
-  if (!notification.recipientId || notification.recipientId === notification.actorId) return null;
-  const data = {};
-  for (const field of NOTIFICATION_FIELDS) {
-    if (notification[field] !== undefined) data[field] = notification[field];
+  try {
+    if (!notification.recipientId || notification.recipientId === notification.actorId) return null;
+    const data = {};
+    for (const field of NOTIFICATION_FIELDS) {
+      if (notification[field] !== undefined) data[field] = notification[field];
+    }
+    const created = await prisma.notification.create({ data });
+    const entry = { ...created, id: created.id };
+    emitToUser(entry.recipientId, 'notification:new', entry);
+    return entry;
+  } catch (error) {
+    console.warn('Unable to create notification:', error?.message || error);
+    return null;
   }
-  const created = await prisma.notification.create({ data });
-  const entry = { ...created, id: created.id };
-  emitToUser(entry.recipientId, 'notification:new', entry);
-  return entry;
 };
 
 const listNotifications = async (recipientId, type) => prisma.notification.findMany({
