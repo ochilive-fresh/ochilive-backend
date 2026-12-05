@@ -51,6 +51,7 @@ exports.sendMessage = async (req, res) => {
     const rawText = req.body?.text;
     const rawMediaUrl = typeof req.body?.mediaUrl === 'string' ? req.body.mediaUrl.trim() : '';
     const rawMediaType = typeof req.body?.mediaType === 'string' ? req.body.mediaType.trim() : '';
+    const rawReplyTo = typeof req.body?.replyTo === 'string' ? req.body.replyTo.trim() : '';
     const senderId = req.user.id;
     const normalizedText = typeof rawText === 'string' ? rawText.trim() : '';
     const normalizedMediaUrl = rawMediaUrl;
@@ -122,9 +123,18 @@ exports.sendMessage = async (req, res) => {
     }
 
     // Create message
+    let replyTo = null;
+    if (rawReplyTo) {
+      const original = await prisma.message.findFirst({
+        where: { id: rawReplyTo, conversationId },
+        select: { id: true },
+      });
+      if (original) replyTo = original.id;
+    }
     const message = await prisma.message.create({
       data: {
         conversationId,
+        replyTo,
         senderId,
         senderName: sender.name,
         senderUsername: sender.username,

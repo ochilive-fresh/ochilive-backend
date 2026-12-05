@@ -1,6 +1,7 @@
 const prisma = require('../db/prisma');
 const { createVideo } = require('../services/videoStore');
 const { findById } = require('../services/userStore');
+const { getRoomFeedPool, mergeRoomPosts, hasMoreRoomPosts } = require('../services/roomFeedStore');
 
 const toFeedPayload = (video) => ({
   ...video,
@@ -115,18 +116,41 @@ const getForYouVideos = async (viewer, cursors = {}) => {
   }
 
   const combined = [...unseen, ...seen];
-  const items = await enrichFeedVideos(combined.map(toFeedPayload), viewer, seenPostIds);
+  const regularItems = combined.map(toFeedPayload);
+  let feedItems = regularItems;
+  let roomAnchors = cursors.room && typeof cursors.room === 'object' ? { ...cursors.room } : {};
+  let roomPool = null;
+  try {
+    roomPool = await getRoomFeedPool();
+    const merge = mergeRoomPosts({
+      items: regularItems,
+      pool: roomPool,
+      seenIds: seenPostIds,
+      anchors: roomAnchors,
+      excludeIds: new Set(regularItems.map((item) => String(item.id))),
+    });
+    feedItems = merge.items;
+    roomAnchors = merge.anchors;
+  } catch (error) {
+    console.error('Unable to merge room posts into the feed:', error);
+  }
+
+  const items = await enrichFeedVideos(feedItems, viewer, seenPostIds);
 
   const nextUnseen = unseen.length === FEED_PAGE_SIZE ? unseen[unseen.length - 1].createdAt : null;
   const nextSeen = fetchedSeen
     ? (seen.length === FEED_PAGE_SIZE - unseen.length && seen.length > 0 ? seen[seen.length - 1].createdAt : null)
     : seenCursor;
+  const roomCursor = roomPool && hasMoreRoomPosts(roomPool, seenPostIds, roomAnchors)
+    ? { 'dark-humor': roomAnchors['dark-humor'] || null, jokes: roomAnchors.jokes || null }
+    : null;
 
   return {
     items: orderUnseenFirst(items),
-    nextCursor: nextUnseen || nextSeen ? {
+    nextCursor: nextUnseen || nextSeen || roomCursor ? {
       unseen: nextUnseen ? new Date(nextUnseen).toISOString() : null,
       seen: nextSeen ? new Date(nextSeen).toISOString() : null,
+      ...(roomCursor ? { room: roomCursor } : {}),
     } : null,
   };
 };
@@ -216,7 +240,15 @@ const getVideoFeed = async (req, res) => {
             const date = value ? new Date(value) : null;
             return date && Number.isFinite(date.getTime()) ? date : null;
           };
-          cursors = { unseen: toDate(parsed?.unseen), seen: toDate(parsed?.seen) };
+          const parsedRoom = parsed?.room && typeof parsed.room === 'object' ? parsed.room : null;
+          cursors = {
+            unseen: toDate(parsed?.unseen),
+            seen: toDate(parsed?.seen),
+            room: parsedRoom ? {
+              'dark-humor': typeof parsedRoom['dark-humor'] === 'string' ? parsedRoom['dark-humor'] : null,
+              jokes: typeof parsedRoom.jokes === 'string' ? parsedRoom.jokes : null,
+            } : null,
+          };
         } catch {
           return res.status(400).json({ message: 'A valid feed cursor is required.' });
         }

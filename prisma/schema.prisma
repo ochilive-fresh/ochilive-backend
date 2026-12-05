@@ -203,6 +203,9 @@ model RoomPost {
   thumbnailUrl            String   @default("")
   mediaType               String   @default("text")
   likes                   Int      @default(0)
+  adminLikes              Int      @default(0)
+  hidden                  Boolean  @default(false)
+  pinned                  Boolean  @default(false)
   likedBy                 String[] @default([])
   comments                Json     @default("[]")
   createdAt               DateTime @default(now())
@@ -210,6 +213,17 @@ model RoomPost {
 
   @@index([roomKey, createdAt])
   @@index([creatorId])
+}
+
+model Room {
+  key        String   @id
+  label      String
+  active     Boolean  @default(true)
+  mediaTypes Json     @default("[]")
+  avatar     String   @default("")
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 }
 
 model RoomContestRound {
@@ -259,6 +273,44 @@ model ContestWinner {
 
   @@unique([room, weekStart])
   @@index([room, weekEnd])
+}
+
+model Ad {
+  id             String   @id @default(cuid())
+  advertiserName String
+  logoUrl        String   @default("")
+  headline       String   @default("")
+  description    String   @default("")
+  ctaLabel       String   @default("Explore")
+  targetUrl      String
+  placement      String   @default("all")
+  room           String?
+  mediaType      String   @default("image")
+  mediaUrl       String   @default("")
+  posterUrl      String   @default("")
+  duration       Int?
+  status         String   @default("active")
+  startAt        DateTime?
+  endAt          DateTime?
+  priority       Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  events         AdEvent[]
+
+  @@index([status, placement])
+}
+
+model AdEvent {
+  id        String   @id @default(cuid())
+  adId      String
+  eventType String
+  userId    String?
+  placement String   @default("")
+  createdAt DateTime @default(now())
+  ad        Ad       @relation(fields: [adId], references: [id], onDelete: Cascade)
+
+  @@index([adId, createdAt])
+  @@index([userId, adId, eventType, createdAt])
 }
 
 model AdminActionLog {

@@ -481,29 +481,38 @@ exports.getUserDetail = async (req, res) => {
         where: { creatorId: userId },
         orderBy: { createdAt: 'desc' },
         take: 20,
+      }).catch((error) => {
+        console.error('Admin user detail posts failed:', error?.code, error?.message);
+        return [];
       }),
       prisma.video.aggregate({
         where: { creatorId: userId },
         _sum: { views: true, likes: true, comments: true, shares: true },
         _count: { _all: true },
+      }).catch((error) => {
+        console.error('Admin user detail stats failed:', error?.code, error?.message);
+        return null;
       }),
-      prisma.reshare.count({ where: { userId } }),
+      prisma.reshare.count({ where: { userId } }).catch((error) => {
+        console.error('Admin user detail reshare count failed:', error?.code, error?.message);
+        return 0;
+      }),
     ]);
     const { password, payoutRecipientCode, ...safeUser } = user;
     return res.json({
       user: safeUser,
       engagement: {
-        postCount: totals._count?._all || 0,
+        postCount: totals?._count?._all || 0,
         reshareCount,
-        totalViews: Number(totals._sum?.views || 0),
-        totalLikes: Number(totals._sum?.likes || 0),
-        totalComments: Number(totals._sum?.comments || 0),
-        totalShares: Number(totals._sum?.shares || 0),
+        totalViews: Number(totals?._sum?.views || 0),
+        totalLikes: Number(totals?._sum?.likes || 0),
+        totalComments: Number(totals?._sum?.comments || 0),
+        totalShares: Number(totals?._sum?.shares || 0),
       },
-      posts: posts.map(normalizeAdminVideo),
+      posts: (posts || []).map(normalizeAdminVideo),
     });
   } catch (error) {
-    console.error('Admin user detail failed:', error.message);
+    console.error('Admin user detail failed:', error?.code, error?.message);
     return res.status(500).json({ message: 'Unable to load the user right now.' });
   }
 };
@@ -526,3 +535,5 @@ exports.listActivity = async (req, res) => {
     return res.status(500).json({ message: 'Unable to load the activity log right now.' });
   }
 };
+
+exports.logAdminAction = logAdminAction;

@@ -23,10 +23,12 @@ const roomLabel = (room) => ROOM_LABELS[room] || room;
 
 const formatPrize = (amount) => `$${Number.isInteger(amount) ? amount : Number(amount).toFixed(2)}`;
 
+const effectiveLikes = (post) => Math.max(0, Number(post.likes || 0) + Number(post.adminLikes || 0));
+
 const pickWinner = (posts) => posts
   .slice()
   .sort((left, right) => (
-    Number(right.likes || 0) - Number(left.likes || 0)
+    effectiveLikes(right) - effectiveLikes(left)
     || new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()
     || String(left.id).localeCompare(String(right.id))
   ))[0] || null;
@@ -59,7 +61,7 @@ const runContestWinnerJob = async (now = new Date()) => {
 
   for (const room of ROOM_KEYS) {
     const posts = await prisma.roomPost.findMany({
-      where: { roomKey: room },
+      where: { roomKey: room, hidden: false },
       orderBy: { createdAt: 'asc' },
     });
 
@@ -104,7 +106,7 @@ const runContestWinnerJob = async (now = new Date()) => {
           userName: winnerPost.creatorName || '',
           userUsername: winnerPost.creatorUsername || '',
           userAvatar: winnerPost.creatorProfilePictureUrl || '',
-          likesCount: Number(winnerPost.likes || 0),
+          likesCount: effectiveLikes(winnerPost),
           prizeAmount,
           prizeCurrency,
           postText: winnerPost.text || '',

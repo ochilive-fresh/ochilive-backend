@@ -1,6 +1,12 @@
 const express = require('express');
 const adminGuard = require('../middleware/requireAdmin');
 const adminController = require('../controllers/adminController');
+const adController = require('../controllers/adController');
+const adminRoomController = require('../controllers/adminRoomController');
+const adUpload = require('multer')({
+  storage: require('multer').memoryStorage(),
+  limits: { fileSize: 30 * 1024 * 1024 },
+});
 
 const router = express.Router();
 
@@ -21,6 +27,22 @@ router.delete('/content/:id', adminController.deleteContent);
 router.get('/rooms', adminController.listRooms);
 router.post('/rooms/:id/end', adminController.endRoom);
 router.delete('/rooms/:id', adminController.deleteRoom);
+
+// Community room management (Dark Humor, Jokes, and any future rooms)
+router.get('/community-rooms', adminRoomController.listCommunityRooms);
+router.patch('/community-rooms/:roomKey', adminRoomController.updateCommunityRoom);
+router.get('/community-rooms/:roomKey/posts', adminRoomController.listCommunityRoomPosts);
+router.post('/community-rooms/posts/:postId/likes', adminRoomController.adjustCommunityPostLikes);
+router.post('/community-rooms/posts/:postId/visibility', adminRoomController.setCommunityPostHidden);
+router.post('/community-rooms/posts/:postId/pin', adminRoomController.setCommunityPostPinned);
+router.delete('/community-rooms/posts/:postId', adminRoomController.deleteCommunityPost);
 router.get('/activity', adminController.listActivity);
+router.get('/ads', adController.listAdminAds);
+router.post('/ads', adController.createAdminAd);
+router.post('/ads/upload', adUpload.single('file'), adController.uploadAdMedia);
+router.get('/ads/:id', adController.getAdByIdAdmin);
+router.patch('/ads/:id', adController.updateAdminAd);
+router.post('/ads/:id/status', adController.setAdminAdStatus);
+router.delete('/ads/:id', adController.deleteAdminAd);
 
 module.exports = router;
