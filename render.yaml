@@ -46,3 +46,13 @@ services:
         sync: false
       - key: SMTP_FROM
         sync: false
+  - type: cron
+    name: ochilive-contest-winners
+    env: node
+    schedule: "*/30 * * * *"
+    startCommand: node -e "fetch((process.env.BACKEND_PUBLIC_URL||'').replace(/\/$/,'')+'/api/internal/contest-winners/run',{method:'POST',headers:{'x-cron-secret':process.env.CRON_SECRET||''}}).then(r=>{console.log('contest winner job status',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.error(e);process.exit(1)})"
+    envVars:
+      - key: BACKEND_PUBLIC_URL
+        sync: false
+      - key: CRON_SECRET
+        sync: false

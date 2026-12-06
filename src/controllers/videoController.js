@@ -1,7 +1,7 @@
 const prisma = require('../db/prisma');
 const { createVideo } = require('../services/videoStore');
 const { findById } = require('../services/userStore');
-const { getRoomFeedPool, mergeRoomPosts, hasMoreRoomPosts } = require('../services/roomFeedStore');
+const { getRoomFeedPool, mergeRoomPosts, hasMoreRoomPosts, normalizeRoomState } = require('../services/roomFeedStore');
 
 const toFeedPayload = (video) => ({
   ...video,
@@ -28,6 +28,18 @@ const orderUnseenFirst = (videos) => [
   ...videos.filter((video) => !video.seen),
   ...videos.filter((video) => video.seen),
 ];
+
+// Same unseen-first ordering, but room posts stay pinned at their merged
+// positions so the feed interleave is never broken by seen-status reshuffles.
+const orderFeedPosts = (videos) => {
+  const regular = videos.filter((video) => !video.isRoomPost);
+  const orderedRegular = [
+    ...regular.filter((video) => !video.seen),
+    ...regular.filter((video) => video.seen),
+  ];
+  let index = 0;
+  return videos.map((video) => (video.isRoomPost ? video : orderedRegular[index++]));
+};
 
 const enrichFeedVideos = async (videos, viewer, seenPostIds = null) => {
   const resolvedSeenPostIds = seenPostIds || await getSeenPostIds(viewer);
@@ -118,19 +130,25 @@ const getForYouVideos = async (viewer, cursors = {}) => {
   const combined = [...unseen, ...seen];
   const regularItems = combined.map(toFeedPayload);
   let feedItems = regularItems;
-  let roomAnchors = cursors.room && typeof cursors.room === 'object' ? { ...cursors.room } : {};
+  let roomState = normalizeRoomState(cursors.room && typeof cursors.room === 'object' ? cursors.room : {});
   let roomPool = null;
   try {
     roomPool = await getRoomFeedPool();
+    if (!roomState.seed) {
+      roomState = {
+        ...roomState,
+        seed: `${String(viewer?.id || 'anon')}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 10)}`,
+      };
+    }
     const merge = mergeRoomPosts({
       items: regularItems,
       pool: roomPool,
       seenIds: seenPostIds,
-      anchors: roomAnchors,
+      roomState,
       excludeIds: new Set(regularItems.map((item) => String(item.id))),
     });
     feedItems = merge.items;
-    roomAnchors = merge.anchors;
+    roomState = merge.room;
   } catch (error) {
     console.error('Unable to merge room posts into the feed:', error);
   }
@@ -141,12 +159,12 @@ const getForYouVideos = async (viewer, cursors = {}) => {
   const nextSeen = fetchedSeen
     ? (seen.length === FEED_PAGE_SIZE - unseen.length && seen.length > 0 ? seen[seen.length - 1].createdAt : null)
     : seenCursor;
-  const roomCursor = roomPool && hasMoreRoomPosts(roomPool, seenPostIds, roomAnchors)
-    ? { 'dark-humor': roomAnchors['dark-humor'] || null, jokes: roomAnchors.jokes || null }
+  const roomCursor = roomPool && hasMoreRoomPosts(roomPool, seenPostIds, roomState)
+    ? roomState
     : null;
 
   return {
-    items: orderUnseenFirst(items),
+    items: orderFeedPosts(items),
     nextCursor: nextUnseen || nextSeen || roomCursor ? {
       unseen: nextUnseen ? new Date(nextUnseen).toISOString() : null,
       seen: nextSeen ? new Date(nextSeen).toISOString() : null,
@@ -241,12 +259,20 @@ const getVideoFeed = async (req, res) => {
             return date && Number.isFinite(date.getTime()) ? date : null;
           };
           const parsedRoom = parsed?.room && typeof parsed.room === 'object' ? parsed.room : null;
+          const toIdList = (value) => (Array.isArray(value) ? value.map(String).slice(0, 400) : []);
           cursors = {
             unseen: toDate(parsed?.unseen),
             seen: toDate(parsed?.seen),
             room: parsedRoom ? {
-              'dark-humor': typeof parsedRoom['dark-humor'] === 'string' ? parsedRoom['dark-humor'] : null,
-              jokes: typeof parsedRoom.jokes === 'string' ? parsedRoom.jokes : null,
+              seed: typeof parsedRoom.seed === 'string' ? parsedRoom.seed : '',
+              shown: parsedRoom.shown && typeof parsedRoom.shown === 'object' ? {
+                'dark-humor': toIdList(parsedRoom.shown['dark-humor']),
+                jokes: toIdList(parsedRoom.shown.jokes),
+              } : { 'dark-humor': [], jokes: [] },
+              since: Number.isFinite(Number(parsedRoom.since)) ? Number(parsedRoom.since) : 0,
+              gap: Number.isFinite(Number(parsedRoom.gap)) ? Number(parsedRoom.gap) : 0,
+              picks: Number.isFinite(Number(parsedRoom.picks)) ? Number(parsedRoom.picks) : 0,
+              lastRoom: typeof parsedRoom.lastRoom === 'string' ? parsedRoom.lastRoom : '',
             } : null,
           };
         } catch {

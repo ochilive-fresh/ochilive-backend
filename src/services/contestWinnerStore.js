@@ -96,7 +96,9 @@ const runContestWinnerJob = async (now = new Date()) => {
 
       const prizeAmount = await prizeForWeek(weekStart);
       const prizeCurrency = 'USD';
-      const winner = await prisma.contestWinner.create({
+      let winner;
+      try {
+        winner = await prisma.contestWinner.create({
         data: {
           room,
           weekStart,
@@ -114,7 +116,14 @@ const runContestWinnerJob = async (now = new Date()) => {
           postThumbnailUrl: winnerPost.thumbnailUrl || '',
           postMediaType: winnerPost.mediaType || 'text',
         },
-      });
+        });
+      } catch (error) {
+        if (error?.code === 'P2002') {
+          results.skipped += 1;
+          continue;
+        }
+        throw error;
+      }
       results.created += 1;
 
       try {

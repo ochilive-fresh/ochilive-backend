@@ -1,13 +1,7 @@
 const prisma = require('../db/prisma');
 const { listRoomPosts } = require('./roomStore');
+const { getWeekStart, runContestWinnerJob } = require('./contestWinnerStore');
 const { getPayoutProfile, requestPrizeTransfer, refreshPrizeTransfer } = require('./roomPayoutStore');
-
-const getWeekStart = (value) => {
-  const start = new Date(value);
-  start.setUTCDate(start.getUTCDate() - start.getUTCDay());
-  start.setUTCHours(0, 0, 0, 0);
-  return start;
-};
 
 const comparePosts = (left, right) => (
   Number(right.likes || 0) - Number(left.likes || 0)
@@ -58,19 +52,30 @@ const ensureRound = async (startAt, endAt) => {
 
 const completeRound = async (round, posts, endAt, now) => {
   if (round.status !== 'active' || endAt > now) return round;
-  const winner = posts
-    .filter((post) => {
-      const createdAt = new Date(post.createdAt);
-      return createdAt >= new Date(round.startAt) && createdAt < endAt;
-    })
-    .sort(comparePosts)[0];
+  const weekPosts = posts.filter((post) => {
+    const createdAt = new Date(post.createdAt);
+    return createdAt >= new Date(round.startAt) && createdAt < endAt;
+  });
+  let winner = null;
+  if (weekPosts.length) {
+    // Winners are frozen per room in ContestWinner by runContestWinnerJob —
+    // the round only mirrors the top room winner for payout/history display.
+    const frozen = await prisma.contestWinner.findMany({ where: { weekStart: round.startAt } });
+    if (!frozen.length) return round;
+    const postById = new Map(weekPosts.map((post) => [post.id, post]));
+    winner = frozen.slice().sort((left, right) => (
+      Number(right.likesCount || 0) - Number(left.likesCount || 0)
+      || new Date(postById.get(left.postId)?.createdAt || 0).getTime() - new Date(postById.get(right.postId)?.createdAt || 0).getTime()
+      || String(left.postId).localeCompare(String(right.postId))
+    ))[0];
+  }
   const update = {
     status: 'complete',
-    winnerPostId: winner?.id || '',
-    winnerCreatorId: winner?.creatorId || '',
-    winnerName: winner?.creatorName || '',
-    winnerRoomKey: winner?.roomKey || '',
-    winnerLikes: Number(winner?.likes || 0),
+    winnerPostId: winner?.postId || '',
+    winnerCreatorId: winner?.userId || '',
+    winnerName: winner?.userName || '',
+    winnerRoomKey: winner?.room || '',
+    winnerLikes: Number(winner?.likesCount || 0),
     payoutStatus: winner ? 'pending' : 'not-awarded',
     completedAt: now,
   };
@@ -101,11 +106,20 @@ const getRoomContestData = async (now = new Date()) => {
 
   const rounds = [];
   const roundStarts = [...startsByTime.values()].sort((left, right) => left - right);
+  let winnersJobRan = false;
   for (const startAt of roundStarts) {
     const endAt = new Date(startAt);
     endAt.setUTCDate(endAt.getUTCDate() + 7);
     let round = await ensureRound(new Date(startAt), endAt);
     if (endAt <= now) {
+      if (round.status === 'active' && !winnersJobRan) {
+        winnersJobRan = true;
+        try {
+          await runContestWinnerJob(now);
+        } catch (jobError) {
+          console.warn('Contest winner job failed during round completion', jobError?.message || jobError);
+        }
+      }
       round = await completeRound(round, posts, endAt, now);
       try {
         if (round.winnerCreatorId && round.payoutStatus === 'pending' && !round.payoutReference && process.env.PAYSTACK_SECRET_KEY) {

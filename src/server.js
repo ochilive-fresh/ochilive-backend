@@ -9,6 +9,7 @@ const { setRealtimeServer } = require('./services/realtime');
 const connectDB = require('./config/db');
 const prisma = require('./db/prisma');
 const apiRoutes = require('./routes');
+const { runContestWinnerJob } = require('./services/contestWinnerStore');
 
 const app = express();
 
@@ -217,6 +218,23 @@ const startDbKeepAlive = () => {
   if (typeof timer.unref === 'function') timer.unref();
 };
 
+const CONTEST_WINNER_JOB_MS = 60 * 60 * 1000;
+
+// Backup scheduler: the Render cron service is the primary trigger, but this
+// hourly in-process run (plus one catch-up run at boot) keeps winners frozen
+// even if the cron job is not configured. The job is idempotent.
+const runContestWinnerJobSafely = () => {
+  runContestWinnerJob()
+    .then((results) => console.log('Contest winner job:', JSON.stringify(results)))
+    .catch((error) => console.warn('Contest winner job failed:', error?.message || error));
+};
+
+const startContestWinnerJob = () => {
+  const timer = setInterval(runContestWinnerJobSafely, CONTEST_WINNER_JOB_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  setTimeout(runContestWinnerJobSafely, 30000).unref?.();
+};
+
 const startServer = (port) => {
   server.listen(port, '0.0.0.0', () => {
     console.log(`Server listening on port ${port}`);
@@ -238,6 +256,7 @@ if (require.main === module && process.env.NODE_ENV !== 'test') {
       process.exit(1);
     }
     startDbKeepAlive();
+    startContestWinnerJob();
     startServer(PORT);
   });
 }

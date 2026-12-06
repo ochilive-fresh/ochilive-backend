@@ -91,8 +91,10 @@ const getTopRoomPosts = async (roomKey, startAt, endAt) => {
     })
     .sort((left, right) => Number(right.likes || 0) - Number(left.likes || 0)
       || new Date(left.createdAt) - new Date(right.createdAt))
-    .slice(0, 20);
+    .slice(0, STORY_MAX_POSTS);
 };
+
+const STORY_MAX_POSTS = 20;
 
 const getRoomAds = () => ads;
 

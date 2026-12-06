@@ -1,7 +1,7 @@
 const { listRoomPosts, createRoomPost, toggleRoomLike, addRoomComment, getRoomAds, getFeedVideoAd, findRoomPost, getTopRoomPosts, listRoomDefinitions, getRoomDefinition, isRoomAllowed } = require('../services/roomStore');
 const { listServingAds } = require('../services/adStore');
 const { getRoomContestData } = require('../services/roomContestStore');
-const { getRoomWinners, getLatestRoomWinner, runContestWinnerJob } = require('../services/contestWinnerStore');
+const { getRoomWinners, getLatestRoomWinner, runContestWinnerJob, getWeekStart } = require('../services/contestWinnerStore');
 const {
   listPayoutBanks, getPayoutProfile, savePayoutRecipient,
   processPendingWinnerPayouts, getPayoutServiceError,
@@ -26,15 +26,18 @@ const getRoomAdsFor = async (roomKey) => {
 const getRoomPosts = async (req, res) => {
   const roomKey = String(req.params.roomKey);
   if (!(await isRoomAllowed(roomKey))) return res.status(404).json({ message: 'Room not found.' });
-  const [posts, contestData, ads] = await Promise.all([listRoomPosts(roomKey), getRoomContestData(), getRoomAdsFor(roomKey)]);
-  res.json({ roomKey, posts, ads, top: contestData.top, contest: contestData.contest, history: contestData.history });
+  const [posts, ads] = await Promise.all([listRoomPosts(roomKey), getRoomAdsFor(roomKey)]);
+  res.json({ roomKey, posts, ads });
 };
 
 const getRoomTop = async (req, res) => {
   const roomKey = String(req.params.roomKey);
   if (!(await isRoomAllowed(roomKey))) return res.status(404).json({ message: 'Room not found.' });
-  const { contest } = await getRoomContestData();
-  const top = await getTopRoomPosts(roomKey, contest?.startAt, contest?.endAt);
+  const now = new Date();
+  const weekStart = getWeekStart(now);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setUTCDate(weekEnd.getUTCDate() + 7);
+  const top = await getTopRoomPosts(roomKey, weekStart.toISOString(), weekEnd.toISOString());
   res.json({ roomKey, top });
 };
 
@@ -125,11 +128,6 @@ const createPost = async (req, res) => {
 const likePost = async (req, res) => {
   const existing = await findRoomPost(req.params.postId);
   if (!existing || existing.hidden) return res.status(404).json({ message: 'Post not found.' });
-  const { contest } = await getRoomContestData();
-  const createdAt = new Date(existing.createdAt);
-  if (createdAt < new Date(contest.startAt) || createdAt >= new Date(contest.endAt)) {
-    return res.status(409).json({ message: 'Voting for this weekly contest has closed. The post remains available to view and comment on.' });
-  }
   const post = await toggleRoomLike(req.params.postId, req.user.id);
   if (!post) return res.status(404).json({ message: 'Post not found.' });
   res.json({ post, liked: post.likedBy.includes(req.user.id) });

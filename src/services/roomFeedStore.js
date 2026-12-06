@@ -5,6 +5,10 @@ const { getWeekStart } = require('./contestWinnerStore');
 const FEED_ROOM_KEYS = ['dark-humor', 'jokes'];
 const ROOM_POSTS_PER_PAGE = 12;
 const ROOM_POSTS_FETCH_LIMIT = 200;
+const ROOM_MIX_MIN = 4;
+const ROOM_MIX_MAX = 5;
+const ROOM_MIX_TOP_RATIO = 0.6;
+const SHOWN_IDS_LIMIT = 100;
 
 const roomLabel = (roomKey) => (roomKey === 'jokes' ? 'Jokes' : 'Dark Humor');
 
@@ -80,67 +84,183 @@ const getRoomFeedPool = async (now = new Date()) => {
   return pool;
 };
 
-const roomCandidatesAfter = (list, anchorId, seenIds, excludeIds) => {
-  const anchorIndex = anchorId ? list.findIndex((post) => String(post.id) === String(anchorId)) : -1;
-  const after = anchorIndex >= 0 ? list.slice(anchorIndex + 1) : list;
-  const unseen = after.filter((post) => !seenIds.has(String(post.id)) && !excludeIds.has(String(post.id)));
-  if (unseen.length) return unseen;
-  return after.filter((post) => !excludeIds.has(String(post.id)));
+const hashSeed = (value) => {
+  let hash = 2166136261 >>> 0;
+  const str = String(value);
+  for (let i = 0; i < str.length; i += 1) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
 };
 
-const hasMoreRoomPosts = (pool, seenIds, anchors) => FEED_ROOM_KEYS.some((key) => (
-  roomCandidatesAfter(pool?.[key] || [], anchors?.[key], seenIds, new Set()).length > 0
-));
+const mulberry32 = (seed) => {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
 
-const mergeRoomPosts = ({ items, pool, seenIds, anchors = {}, excludeIds = new Set() }) => {
+const seededShuffle = (list, seedKey) => {
+  const rng = mulberry32(hashSeed(seedKey));
+  const out = list.slice();
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = out[i];
+    out[i] = out[j];
+    out[j] = tmp;
+  }
+  return out;
+};
+
+// Mostly the best posts (top of the canonical pool = most liked this week),
+// some newer/older ones, all shuffled deterministically for this feed session.
+const mixedRoomOrder = (candidates, seedKey) => {
+  if (candidates.length <= 1) return candidates.slice();
+  const topCount = Math.max(1, Math.ceil(candidates.length * ROOM_MIX_TOP_RATIO));
+  const top = seededShuffle(candidates.slice(0, topCount), `${seedKey}:top`);
+  const rest = seededShuffle(candidates.slice(topCount), `${seedKey}:rest`);
+  const queue = [];
+  let ti = 0;
+  let ri = 0;
+  let sinceRest = 0;
+  while (ti < top.length || ri < rest.length) {
+    if (ti < top.length && (sinceRest >= 3 || ri >= rest.length)) {
+      queue.push(top[ti]);
+      ti += 1;
+      sinceRest = 0;
+    } else if (ri < rest.length) {
+      queue.push(rest[ri]);
+      ri += 1;
+      sinceRest += 1;
+    } else {
+      queue.push(top[ti]);
+      ti += 1;
+    }
+  }
+  return queue;
+};
+
+const normalizeRoomState = (roomState = {}) => ({
+  seed: typeof roomState.seed === 'string' && roomState.seed ? roomState.seed : '',
+  shown: {
+    'dark-humor': Array.isArray(roomState.shown?.['dark-humor']) ? roomState.shown['dark-humor'].map(String) : [],
+    jokes: Array.isArray(roomState.shown?.jokes) ? roomState.shown.jokes.map(String) : [],
+  },
+  since: Number.isFinite(Number(roomState.since)) ? Math.max(0, Number(roomState.since)) : 0,
+  gap: Number.isFinite(Number(roomState.gap)) ? Number(roomState.gap) : 0,
+  picks: Number.isFinite(Number(roomState.picks)) ? Math.max(0, Number(roomState.picks)) : 0,
+  lastRoom: typeof roomState.lastRoom === 'string' ? roomState.lastRoom : '',
+});
+
+const roomCandidates = (list, seenIds, shownIds, excludeIds, seedKey) => {
+  const blocked = new Set([...(shownIds || []), ...excludeIds].map(String));
+  const candidates = (list || []).filter((post) => !blocked.has(String(post.id)));
+  const unseen = candidates.filter((post) => !seenIds.has(String(post.id)));
+  return mixedRoomOrder(unseen.length ? unseen : candidates, seedKey);
+};
+
+const hasMoreRoomPosts = (pool, seenIds, roomState = {}) => {
+  const state = normalizeRoomState(roomState);
+  return FEED_ROOM_KEYS.some((key) => roomCandidates(
+    pool?.[key] || [], seenIds, state.shown[key], new Set(), `${state.seed}:${key}`,
+  ).length > 0);
+};
+
+const mergeRoomPosts = ({ items, pool, seenIds, roomState = {}, excludeIds = new Set() }) => {
+  const state = normalizeRoomState(roomState);
+  const seed = state.seed || 'feed';
+  const shown = {
+    'dark-humor': new Set(state.shown['dark-humor']),
+    jokes: new Set(state.shown.jokes),
+  };
   const queues = {};
-  const nextAnchors = { ...anchors };
   FEED_ROOM_KEYS.forEach((key) => {
-    queues[key] = roomCandidatesAfter(pool?.[key] || [], anchors[key], seenIds, excludeIds)
-      .slice(0, ROOM_POSTS_PER_PAGE);
+    queues[key] = roomCandidates(pool?.[key] || [], seenIds, state.shown[key], excludeIds, `${seed}:${key}`);
   });
 
-  const roomPosts = [];
-  let lastRoom = 'jokes';
-  while (roomPosts.length < ROOM_POSTS_PER_PAGE) {
-    const order = lastRoom === 'dark-humor' ? ['jokes', 'dark-humor'] : ['dark-humor', 'jokes'];
-    let picked = null;
-    for (const key of order) {
-      if (queues[key]?.length) {
-        picked = { key, post: queues[key].shift() };
-        break;
-      }
+  const placed = [];
+  let since = state.since;
+  let gap = state.gap || ROOM_MIX_MIN;
+  let picks = state.picks;
+  let lastRoom = state.lastRoom;
+
+  const nextRoomPost = () => {
+    if (placed.length >= ROOM_POSTS_PER_PAGE) return null;
+    const available = FEED_ROOM_KEYS.filter((key) => queues[key]?.length);
+    if (!available.length) return null;
+    let key;
+    if (available.length === 1) {
+      key = available[0];
+    } else {
+      const alternatives = available.filter((roomKey) => roomKey !== lastRoom);
+      const choices = alternatives.length ? alternatives : available;
+      const roll = mulberry32(hashSeed(`${seed}:room:${picks}`))();
+      key = choices[Math.floor(roll * choices.length) % choices.length];
     }
-    if (!picked) break;
-    roomPosts.push(picked.post);
-    nextAnchors[picked.key] = String(picked.post.id);
-    lastRoom = picked.key;
-  }
+    const post = queues[key].shift();
+    shown[key].add(String(post.id));
+    lastRoom = key;
+    picks += 1;
+    return { key, post };
+  };
+
+  const nextGap = () => ROOM_MIX_MIN + Math.floor(
+    mulberry32(hashSeed(`${seed}:gap:${picks}`))() * (ROOM_MIX_MAX - ROOM_MIX_MIN + 1),
+  );
 
   const merged = [];
-  let roomIndex = 0;
-  let sinceRoom = 0;
-  let gap = 4;
   for (const item of items) {
     merged.push(item);
-    sinceRoom += 1;
-    if (roomIndex < roomPosts.length && sinceRoom >= gap) {
-      merged.push(roomPosts[roomIndex]);
-      roomIndex += 1;
-      sinceRoom = 0;
-      gap = gap === 4 ? 5 : 4;
+    since += 1;
+    if (since >= gap) {
+      const pick = nextRoomPost();
+      if (pick) {
+        merged.push(pick.post);
+        placed.push(pick);
+        since = 0;
+        gap = nextGap();
+      }
     }
   }
-  while (roomIndex < roomPosts.length) {
-    merged.push(roomPosts[roomIndex]);
-    roomIndex += 1;
+
+  // No regular posts on this page: emit room posts on their own instead of
+  // dumping leftovers after a partial page.
+  if (!items.length) {
+    let pick = nextRoomPost();
+    while (pick) {
+      merged.push(pick.post);
+      placed.push(pick);
+      pick = nextRoomPost();
+    }
   }
-  return { items: merged, anchors: nextAnchors };
+
+  return {
+    items: merged,
+    room: {
+      seed,
+      shown: {
+        'dark-humor': [...shown['dark-humor']].slice(-SHOWN_IDS_LIMIT),
+        jokes: [...shown.jokes].slice(-SHOWN_IDS_LIMIT),
+      },
+      since,
+      gap,
+      picks,
+      lastRoom,
+    },
+  };
 };
 
 module.exports = {
   FEED_ROOM_KEYS,
+  ROOM_MIX_MIN,
+  ROOM_MIX_MAX,
   getRoomFeedPool,
   mergeRoomPosts,
   hasMoreRoomPosts,
+  normalizeRoomState,
 };
