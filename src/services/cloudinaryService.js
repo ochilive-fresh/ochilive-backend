@@ -62,7 +62,7 @@ const getOptimizedMediaUrl = (publicId, resourceType = 'image') => {
     transformation: [
       { width: isVideo ? 720 : 1080, crop: 'limit' },
       { quality: isVideo ? 'auto:eco' : 'auto:good' },
-      { fetch_format: 'auto' },
+      { fetch_format: isVideo ? 'mp4' : 'auto' },
     ],
   });
 };
