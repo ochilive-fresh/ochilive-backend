@@ -27,7 +27,13 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 100 * 1024 * 1024 },
   fileFilter: (req, file, callback) => {
-    if (/^(video|image)\//.test(file.mimetype)) return callback(null, true);
+    const mime = String(file.mimetype || '').split(';')[0].trim().toLowerCase();
+    if (/^(video|image)\//.test(mime)) return callback(null, true);
+    // Some clients send an empty MIME type — fall back to the file extension.
+    const ext = String(file.originalname || '').split('.').pop()?.toLowerCase() || '';
+    if (/^(video|image)\//.test(mime) || ['mp4', 'mov', 'webm', 'm4v', '3gp', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif', 'bmp'].includes(ext)) {
+      return callback(null, true);
+    }
     return callback(new Error('Only image and video files are supported.'));
   },
 });
@@ -168,10 +174,17 @@ const handleMediaUpload = (req, res, next) => {
 };
 
 router.post('/upload-file', authenticate, handleMediaUpload, async (req, res) => {
+  const fileMeta = req.file ? {
+    name: req.file.originalname,
+    mimetype: req.file.mimetype,
+    size: req.file.size,
+  } : null;
   try {
     // build public path
     if (!req.file) return res.status(400).json({ message: 'No file provided.' });
-    const isVideo = req.file.mimetype.startsWith('video/');
+    const mime = String(req.file.mimetype || '').split(';')[0].trim().toLowerCase();
+    const ext = String(req.file.originalname || '').split('.').pop()?.toLowerCase() || '';
+    const isVideo = mime.startsWith('video/') || (!mime && ['mp4', 'mov', 'webm', 'm4v', '3gp'].includes(ext));
     const resourceType = isVideo ? 'video' : 'image';
     const result = await uploadBuffer(req.file.buffer, {
       resourceType,
@@ -191,7 +204,12 @@ router.post('/upload-file', authenticate, handleMediaUpload, async (req, res) =>
       height: result.height || null,
     });
   } catch (error) {
-    console.error('Cloudinary media upload failed:', error.message);
+    console.error('Cloudinary media upload failed:', {
+      file: fileMeta,
+      error: error?.message,
+      httpCode: error?.http_code || error?.httpCode || null,
+      cloudinaryError: error?.error || null,
+    });
     const status = error.message?.includes('not configured') ? 503 : 500;
     return res.status(status).json({ message: error.message || 'Unable to upload media.' });
   }

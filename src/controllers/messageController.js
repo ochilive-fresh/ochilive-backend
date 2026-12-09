@@ -175,16 +175,15 @@ exports.sendMessage = async (req, res) => {
 exports.getConversations = async (req, res) => {
   try {
     const userId = req.user.id;
-    const { tab = 'messages' } = req.query; // messages, requests, connections
+    const { tab = 'all' } = req.query; // messages, requests, connections, all
 
+    const participantOr = [
+      { AND: [jsonPath('participants', 'user1Id', userId), ...(tab === 'all' ? [] : [jsonPath('inboxTypes', 'for_user1', tab)])] },
+      { AND: [jsonPath('participants', 'user2Id', userId), ...(tab === 'all' ? [] : [jsonPath('inboxTypes', 'for_user2', tab)])] },
+    ];
     const conversations = await prisma.conversation.findMany({
-      where: {
-        OR: [
-          { AND: [jsonPath('participants', 'user1Id', userId), jsonPath('inboxTypes', 'for_user1', tab)] },
-          { AND: [jsonPath('participants', 'user2Id', userId), jsonPath('inboxTypes', 'for_user2', tab)] },
-        ],
-      },
-      orderBy: { updatedAt: 'desc' },
+      where: { OR: participantOr },
+      orderBy: [{ lastMessageTime: 'desc' }, { updatedAt: 'desc' }],
     });
 
     // Format conversations for frontend
@@ -246,6 +245,26 @@ exports.getMessages = async (req, res) => {
     const { conversationId } = req.params;
     const { limit = 50, skip = 0 } = req.query;
 
+    const conversation = await prisma.conversation.findUnique({ where: { conversationId: String(conversationId) } });
+    const isUser1 = conversation?.participants?.user1Id === userId;
+    const isUser2 = conversation?.participants?.user2Id === userId;
+    if (!conversation || (!isUser1 && !isUser2)) {
+      return res.status(404).json({ message: 'Conversation not found' });
+    }
+    const otherUser = isUser1
+      ? {
+          id: conversation.participants?.user2Id,
+          name: conversation.participants?.user2Name,
+          username: conversation.participants?.user2Username,
+          profilePictureUrl: conversation.participants?.user2ProfilePictureUrl,
+        }
+      : {
+          id: conversation.participants?.user1Id,
+          name: conversation.participants?.user1Name,
+          username: conversation.participants?.user1Username,
+          profilePictureUrl: conversation.participants?.user1ProfilePictureUrl,
+        };
+
     const messages = await prisma.message.findMany({
       where: { conversationId: String(conversationId) },
       orderBy: { createdAt: 'desc' },
@@ -262,10 +281,67 @@ exports.getMessages = async (req, res) => {
     res.status(200).json({
       success: true,
       data: messages.reverse(),
+      otherUser,
     });
   } catch (error) {
     console.error('Get messages error:', error);
     res.status(500).json({ message: 'Error fetching messages', error: error.message });
+  }
+};
+
+// Get or create a direct conversation with a user (one per pair, enforced by unique conversationId)
+exports.getOrCreateConversation = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const targetUserId = String(req.params.userId || '').trim();
+    if (!targetUserId || targetUserId === userId) {
+      return res.status(400).json({ message: 'Invalid recipient.' });
+    }
+    const sender = await findUserById(userId);
+    const receiver = await findUserById(targetUserId);
+    if (!sender || !receiver) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+    const conversationId = generateConversationId(userId, targetUserId);
+    let conversation = await prisma.conversation.findUnique({ where: { conversationId } });
+    if (!conversation) {
+      const senderFollowsReceiver = isFollowing(sender.followingIds || [], targetUserId);
+      const inboxType = determineInboxType(sender.accountType, receiver.accountType, senderFollowsReceiver);
+      conversation = await prisma.conversation.create({
+        data: {
+          conversationId,
+          participants: {
+            user1Id: userId,
+            user1Name: sender.name,
+            user1Username: sender.username,
+            user1ProfilePictureUrl: sender.profilePictureUrl,
+            user1AccountType: sender.accountType,
+            user2Id: targetUserId,
+            user2Name: receiver.name,
+            user2Username: receiver.username,
+            user2ProfilePictureUrl: receiver.profilePictureUrl,
+            user2AccountType: receiver.accountType,
+          },
+          inboxTypes: { for_user1: 'messages', for_user2: inboxType },
+          isAccepted: { by_user1: true, by_user2: inboxType === 'messages' || inboxType === 'connections' },
+        },
+      });
+    }
+    res.status(200).json({
+      success: true,
+      data: {
+        conversationId,
+        otherUser: {
+          id: receiver.id,
+          name: receiver.name,
+          username: receiver.username,
+          profilePictureUrl: receiver.profilePictureUrl,
+        },
+      },
+    });
+  } catch (error) {
+    console.error('Get or create conversation error:', error);
+    res.status(500).json({ message: 'Error opening conversation', error: error.message });
   }
 };
 

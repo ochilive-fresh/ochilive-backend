@@ -13,6 +13,9 @@ router.post('/send', messageController.sendMessage);
 // Get conversations (with tab filter)
 router.get('/conversations', messageController.getConversations);
 
+// Get or create direct conversation with a user
+router.get('/with/:userId', messageController.getOrCreateConversation);
+
 // Get messages in a conversation
 router.get('/conversation/:conversationId', messageController.getMessages);
 

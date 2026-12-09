@@ -29,7 +29,7 @@ const normalize = (post) => ({
 const listRoomPosts = async (roomKey, limit = null, { includeHidden = false } = {}) => {
   const posts = await prisma.roomPost.findMany({
     where: { roomKey: String(roomKey), ...(includeHidden ? {} : { hidden: false }) },
-    orderBy: [{ pinned: 'desc' }, { createdAt: 'desc' }],
+    orderBy: [{ pinned: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }],
     ...(limit ? { take: limit } : {}),
   });
   return posts.map(normalize);
