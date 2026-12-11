@@ -61,7 +61,15 @@ const incrementViews = async (req, res) => {
 const recordVideoWatch = async (req, res) => {
   try {
     const videoId = String(req.params.id || '');
-    const video = await findVideoOr404(videoId);
+    let video;
+    try {
+      video = await findVideoOr404(videoId);
+    } catch (error) {
+      if (error.status !== 404) throw error;
+      const roomPost = await prisma.roomPost.findUnique({ where: { id: videoId }, select: { id: true } });
+      if (!roomPost) throw error;
+      return res.json({ watched: true, roomPost: true, completed: false });
+    }
     const viewerId = String(req.user?.id || '');
     const followingIds = Array.isArray(req.user?.followingIds) ? req.user.followingIds.map(String) : [];
     const creatorId = String(video.creatorId || '');
@@ -99,6 +107,15 @@ const recordSeenPosts = async (req, res) => {
       data: postIds.map((postId) => ({ userId, postId })),
       skipDuplicates: true,
     });
+    try {
+      const user = await prisma.user.findUnique({ where: { id: userId }, select: { watchedVideos: true } });
+      if (user) {
+        const merged = [...new Set([...(user.watchedVideos || []).map(String), ...postIds])].slice(-5000);
+        await prisma.user.update({ where: { id: userId }, data: { watchedVideos: merged } });
+      }
+    } catch (watchError) {
+      console.error('recordSeenPosts watch-history update error:', watchError.message);
+    }
     return res.json({ success: true, count: postIds.length });
   } catch (error) {
     console.error('recordSeenPosts error:', error.message);

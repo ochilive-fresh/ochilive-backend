@@ -70,14 +70,15 @@ exports.registerUser = async (req, res) => {
   const { name, email, username, password } = req.body || {};
   const displayName = name?.trim() || username?.trim();
 
-  if (!displayName || !email?.trim() || !username?.trim() || !password?.trim()) {
-    return res.status(400).json({ message: 'Please provide your email, username, and password.' });
+  if (!displayName || !username?.trim() || !password?.trim()) {
+    return res.status(400).json({ message: 'Please provide your username and password.' });
   }
 
-  const normalizedEmail = email.toLowerCase().trim();
+  const rawEmail = String(email || '').trim();
+  const normalizedEmail = rawEmail.toLowerCase();
   const normalizedUsername = normalizeUsername(username);
 
-  if (!isValidEmail(normalizedEmail)) {
+  if (rawEmail && !isValidEmail(normalizedEmail)) {
     return res.status(400).json({ message: 'Please provide a valid email address.' });
   }
 
@@ -99,19 +100,21 @@ exports.registerUser = async (req, res) => {
   }
 
   if (!isStrongPassword(password)) {
-    return res.status(400).json({ message: 'Password must be at least 8 characters and include uppercase, lowercase, a number, and a symbol.' });
+    return res.status(400).json({ message: 'Password must be at least 8 characters and include uppercase, lowercase, and a number.' });
   }
 
-  let accountCount;
-  try {
-    accountCount = await countUsersByEmail(normalizedEmail);
-  } catch (error) {
-    console.error('Unable to check account limit during signup:', error.message);
-    return res.status(503).json({ message: 'Account storage is unavailable right now. Please try again shortly.' });
-  }
+  if (normalizedEmail) {
+    let accountCount;
+    try {
+      accountCount = await countUsersByEmail(normalizedEmail);
+    } catch (error) {
+      console.error('Unable to check account limit during signup:', error.message);
+      return res.status(503).json({ message: 'Account storage is unavailable right now. Please try again shortly.' });
+    }
 
-  if (accountCount >= 2) {
-    return res.status(409).json({ message: 'This email has reached the two-account limit. Please use another email.' });
+    if (accountCount >= 2) {
+      return res.status(409).json({ message: 'This email has reached the two-account limit. Please use another email.' });
+    }
   }
 
   const newUser = {
@@ -231,7 +234,7 @@ exports.requestPasswordReset = async (req, res) => {
   const response = { message: 'If an account matches those details, a password reset code has been sent.' };
   if (!isValidEmail(normalizedEmail) || !getUsernameValidation(normalizedUsername).valid) return res.json(response);
 
-  const user = (await findUsersByEmail(normalizedEmail)).find((candidate) => candidate.username === normalizedUsername);
+  const user = (await findUsersByEmail(normalizedEmail)).find((candidate) => candidate.username?.toLowerCase?.() === normalizedUsername.toLowerCase());
   if (!user) return res.json(response);
 
   const code = getOtp();
@@ -261,7 +264,7 @@ exports.resetPassword = async (req, res) => {
     return res.status(400).json({ message: 'That reset code is invalid or expired. Please request a new code.' });
   }
 
-  const user = (await findUsersByEmail(normalizedEmail)).find((candidate) => candidate.username === normalizedUsername);
+  const user = (await findUsersByEmail(normalizedEmail)).find((candidate) => candidate.username?.toLowerCase?.() === normalizedUsername.toLowerCase());
   if (!user) return res.status(400).json({ message: 'That reset code is invalid or expired. Please request a new code.' });
   const updated = await updateById(user.id, { password });
   if (!updated) return res.status(500).json({ message: 'Unable to update your password right now.' });

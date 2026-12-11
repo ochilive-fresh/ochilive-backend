@@ -380,3 +380,14 @@ model WalletTransaction {
   @@unique([userId, reference])
   @@index([userId, createdAt])
 }
+
+model UserTermsAcceptance {
+  id          String   @id @default(cuid())
+  userId      String
+  version     String
+  acceptedAt  DateTime @default(now())
+  userAgent   String   @default("")
+
+  @@unique([userId, version])
+  @@index([userId])
+}

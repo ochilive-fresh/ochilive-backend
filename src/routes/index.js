@@ -56,6 +56,11 @@ router.use('/rooms', roomRoutes);
 router.use('/ads', adRoutes);
 router.use('/admin', adminRoutes);
 router.get('/search/profiles', authenticate, profileController.searchProfiles);
+const { getTermsStatus, acceptTerms } = require('../controllers/termsController');
+
+router.get('/terms/status', authenticate, getTermsStatus);
+router.post('/terms/accept', authenticate, acceptTerms);
+
 router.get('/profiles/:username', optionalAuth, profileController.getProfile);
 router.get('/profiles/:username/relationships/:type', optionalAuth, profileController.getProfileRelationships);
 router.get('/profiles/:username/posts', optionalAuth, profileController.getPosts);

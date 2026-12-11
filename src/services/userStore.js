@@ -90,7 +90,7 @@ const findManyByIds = async (ids) => {
 
 const findByUsername = async (username) => {
   if (!username) return null;
-  return prisma.user.findUnique({ where: { username: String(username).toLowerCase() } });
+  return prisma.user.findFirst({ where: { username: { equals: String(username).trim(), mode: 'insensitive' } } });
 };
 
 const searchUsers = async (query, limit = 12) => {
@@ -161,10 +161,10 @@ const updateRelationships = async (id, update) => {
 };
 
 const usernameExists = async (username, exceptId) => {
-  const normalized = String(username || '').toLowerCase();
+  const normalized = String(username || '').trim();
   if (!normalized) return false;
   const existing = await prisma.user.findFirst({
-    where: { username: normalized, ...(exceptId ? { id: { not: String(exceptId) } } : {}) },
+    where: { username: { equals: normalized, mode: 'insensitive' }, ...(exceptId ? { id: { not: String(exceptId) } } : {}) },
     select: { id: true },
   });
   return Boolean(existing);
