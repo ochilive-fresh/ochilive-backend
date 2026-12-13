@@ -56,9 +56,12 @@ router.use('/rooms', roomRoutes);
 router.use('/ads', adRoutes);
 router.use('/admin', adminRoutes);
 router.get('/search/profiles', authenticate, profileController.searchProfiles);
+const { getMyWins, celebrateWin } = require('../controllers/winnerPopupController');
 const { getTermsStatus, acceptTerms } = require('../controllers/termsController');
 
 router.get('/terms/status', authenticate, getTermsStatus);
+router.get('/winners/mine', authenticate, getMyWins);
+router.post('/winners/:id/celebrate', authenticate, celebrateWin);
 router.post('/terms/accept', authenticate, acceptTerms);
 
 router.get('/profiles/:username', optionalAuth, profileController.getProfile);

@@ -269,6 +269,7 @@ model ContestWinner {
   postThumbnailUrl String   @default("")
   postMediaType    String   @default("text")
   notifiedAt       DateTime?
+  celebratedAt     DateTime?
   createdAt        DateTime @default(now())
 
   @@unique([room, weekStart])
