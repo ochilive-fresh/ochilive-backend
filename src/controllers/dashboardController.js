@@ -4,6 +4,11 @@ const { initializeTransaction, verifyTransaction } = require('../services/paysta
 const { getWallet, creditWallet } = require('../services/walletStore');
 const { getComedianAccess } = require('../config/comedianLevels');
 
+const displayedFollowers = (user) => Math.max(
+  0,
+  (Array.isArray(user?.followerIds) ? user.followerIds.length : 0) + (Number(user?.followerBoost) || 0),
+);
+
 const describeNotification = (notification) => {
   const actor = notification.actorName || notification.actorUsername || 'Someone';
   const descriptions = {
@@ -122,7 +127,7 @@ const getProfileSummary = async (req, res) => {
       } : null,
     },
     stats: {
-      followers: followerIds.length,
+      followers: displayedFollowers(profileUser),
       following: followingIds.length,
       streams: 84,
       engagement: '92%',

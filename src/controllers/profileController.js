@@ -17,6 +17,11 @@ const markWelcomeSeen = async (req, res) => {
   return res.json({ seen: true });
 };
 
+const displayedFollowers = (user) => Math.max(
+  0,
+  (Array.isArray(user?.followerIds) ? user.followerIds.length : 0) + (Number(user?.followerBoost) || 0),
+);
+
 const publicUser = (user) => ({
   id: user.id,
   name: user.name,
@@ -33,7 +38,7 @@ const publicUser = (user) => ({
 const profilePayload = (user, viewerId) => ({
   user: publicUser(user),
   stats: {
-    followers: Array.isArray(user.followerIds) ? user.followerIds.length : 0,
+    followers: displayedFollowers(user),
     following: Array.isArray(user.followingIds) ? user.followingIds.length : 0,
   },
   relationship: {
@@ -233,7 +238,7 @@ const searchProfiles = async (req, res) => {
           isMutual: isFollowing && isFollowedBy,
         },
         stats: {
-          followers: Array.isArray(user.followerIds) ? user.followerIds.length : 0,
+          followers: displayedFollowers(user),
           following: Array.isArray(user.followingIds) ? user.followingIds.length : 0,
         },
       };

@@ -3,6 +3,7 @@ const adminGuard = require('../middleware/requireAdmin');
 const adminController = require('../controllers/adminController');
 const adController = require('../controllers/adController');
 const adminRoomController = require('../controllers/adminRoomController');
+const followerAdminController = require('../controllers/followerAdminController');
 const adUpload = require('multer')({
   storage: require('multer').memoryStorage(),
   limits: { fileSize: 30 * 1024 * 1024 },
@@ -15,6 +16,10 @@ router.use(adminGuard);
 router.get('/overview', adminController.getOverview);
 router.get('/users', adminController.listUsers);
 router.get('/users/:id', adminController.getUserDetail);
+router.get('/followers/accounts', followerAdminController.listAccounts);
+router.get('/followers/accounts/:id', followerAdminController.getAccount);
+router.post('/followers/accounts/:id/adjust', followerAdminController.adjustFollowers);
+router.get('/followers/logs', followerAdminController.listLogs);
 router.patch('/users/:id/status', adminController.updateUserStatus);
 router.delete('/users/:id', adminController.deleteUser);
 router.get('/content', adminController.listContent);

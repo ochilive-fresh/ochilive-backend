@@ -20,6 +20,7 @@ model User {
   status               String   @default("active")
   comedyProfile        Json     @default("{}")
   followerIds          String[] @default([])
+  followerBoost        Int      @default(0)
   followingIds         String[] @default([])
   watchedVideos        String[] @default([])
   completedVideoIds    String[] @default([])
