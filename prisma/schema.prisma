@@ -277,6 +277,30 @@ model ContestWinner {
   @@index([room, weekEnd])
 }
 
+model PrizeClaim {
+  id                String    @id @default(cuid())
+  winnerId          String    @unique
+  userId            String
+  currency          String
+  amountUsd         Float
+  amountNgn         Float?
+  rateUsed          Float?
+  payoutMethod      String    @default("")
+  payoutDetails     String    @default("")
+  accountLast4      String    @default("")
+  status            String    @default("pending")
+  adminNote         String    @default("")
+  paymentReference  String    @default("")
+  resubmissionCount Int       @default(0)
+  claimedAt         DateTime  @default(now())
+  paidAt            DateTime?
+  paidBy            String    @default("")
+  updatedAt         DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([status, claimedAt])
+}
+
 model Ad {
   id             String   @id @default(cuid())
   advertiserName String

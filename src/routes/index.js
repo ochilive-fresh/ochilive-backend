@@ -57,11 +57,17 @@ router.use('/ads', adRoutes);
 router.use('/admin', adminRoutes);
 router.get('/search/profiles', authenticate, profileController.searchProfiles);
 const { getMyWins, celebrateWin } = require('../controllers/winnerPopupController');
+const prizeClaimController = require('../controllers/prizeClaimController');
+const claimRateLimit = require('../middleware/claimRateLimit');
 const { getTermsStatus, acceptTerms } = require('../controllers/termsController');
 
 router.get('/terms/status', authenticate, getTermsStatus);
 router.get('/winners/mine', authenticate, getMyWins);
 router.post('/winners/:id/celebrate', authenticate, celebrateWin);
+router.get('/claims/config', authenticate, prizeClaimController.getClaimConfig);
+router.get('/claims/availability', authenticate, prizeClaimController.getClaimAvailability);
+router.get('/claims/mine', authenticate, prizeClaimController.listMyClaims);
+router.post('/claims', authenticate, claimRateLimit, prizeClaimController.submitClaim);
 router.post('/terms/accept', authenticate, acceptTerms);
 
 router.get('/profiles/:username', optionalAuth, profileController.getProfile);

@@ -141,8 +141,8 @@ const getNotifications = async (req, res) => {
   const notifications = records.map((item) => ({
     ...item,
     id: item.id || item._id?.toString(),
-    title: { like: 'Video liked', comment: 'New comment', save: 'Video saved', follow: 'New follower', 'follow-back': 'Followed back', reshare: 'Post reshared', mention: 'Mentioned in a post' }[item.type] || 'New activity',
-    description: describeNotification(item),
+    title: { like: 'Video liked', comment: 'New comment', save: 'Video saved', follow: 'New follower', 'follow-back': 'Followed back', reshare: 'Post reshared', mention: 'Mentioned in a post', 'contest-win': 'Contest winner!', 'prize-claim': 'Prize claim update' }[item.type] || 'New activity',
+    description: item.type === 'prize-claim' ? (item.comment || '') : describeNotification(item),
     actor: item.actorName || item.actorUsername,
     username: item.actorUsername ? `@${item.actorUsername.replace(/^@/, '')}` : '',
     time: new Date(item.createdAt).toLocaleString(),

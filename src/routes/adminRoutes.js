@@ -4,6 +4,7 @@ const adminController = require('../controllers/adminController');
 const adController = require('../controllers/adController');
 const adminRoomController = require('../controllers/adminRoomController');
 const followerAdminController = require('../controllers/followerAdminController');
+const prizeClaimController = require('../controllers/prizeClaimController');
 const adUpload = require('multer')({
   storage: require('multer').memoryStorage(),
   limits: { fileSize: 30 * 1024 * 1024 },
@@ -20,6 +21,10 @@ router.get('/followers/accounts', followerAdminController.listAccounts);
 router.get('/followers/accounts/:id', followerAdminController.getAccount);
 router.post('/followers/accounts/:id/adjust', followerAdminController.adjustFollowers);
 router.get('/followers/logs', followerAdminController.listLogs);
+router.get('/prize-claims', prizeClaimController.adminListClaims);
+router.get('/prize-claims/:id', prizeClaimController.adminGetClaim);
+router.post('/prize-claims/:id/paid', prizeClaimController.adminMarkPaid);
+router.post('/prize-claims/:id/reject', prizeClaimController.adminRejectClaim);
 router.patch('/users/:id/status', adminController.updateUserStatus);
 router.delete('/users/:id', adminController.deleteUser);
 router.get('/content', adminController.listContent);
