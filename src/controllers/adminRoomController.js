@@ -1,6 +1,7 @@
 const {
   listAdminRoomSummaries, listAdminRoomPosts, getRoomDefinition, setRoomActive,
   adjustRoomPostLikes, setRoomPostHidden, setRoomPostPinned, deleteRoomPost, findRoomPost,
+  findWinningContestForPost, markContestWinnerPostDeleted, setContestWinnerDisqualified,
 } = require('../services/roomStore');
 const { logAdminAction } = require('./adminController');
 
@@ -97,20 +98,74 @@ exports.adjustCommunityPostLikes = async (req, res) => {
   }
 };
 
+// GET /admin/community-rooms/posts/:postId/winning-win — lets the admin UI ask
+// "this is a contest winner, disqualify too?" before deleting or hiding.
+exports.getPostWinningWin = async (req, res) => {
+  try {
+    const postId = String(req.params.postId || '').trim();
+    const win = await findWinningContestForPost(postId);
+    if (!win) return res.json({ win: null });
+    return res.json({
+      win: {
+        id: win.id,
+        room: win.room,
+        weekStart: win.weekStart,
+        weekEnd: win.weekEnd,
+        userId: win.userId,
+        userName: win.userName,
+        userUsername: win.userUsername,
+        prizeAmount: Number(win.prizeAmount || 0),
+        disqualified: Boolean(win.disqualified),
+        postDeletedAt: win.postDeletedAt || null,
+      },
+    });
+  } catch (error) {
+    return handleError(res, error, 'Unable to check that post right now.');
+  }
+};
+
+const parseDisqualify = (body) => ({
+  disqualify: body?.disqualify === true,
+  reason: String(body?.disqualifyReason || '').trim().slice(0, 300),
+});
+
 exports.setCommunityPostHidden = async (req, res) => {
   try {
     const postId = String(req.params.postId || '').trim();
     const hidden = Boolean(req.body?.hidden);
+    const { disqualify, reason } = parseDisqualify(req.body);
     const existing = await findRoomPost(postId);
     if (!existing) return res.status(404).json({ message: 'Post not found.' });
+    const winningWin = await findWinningContestForPost(postId);
+    if (disqualify && winningWin && !winningWin.disqualified && reason.length < 3) {
+      return res.status(400).json({ message: 'Enter a short reason for disqualifying the win.' });
+    }
     const post = await setRoomPostHidden(postId, hidden);
+    let disqualifiedWin = null;
+    if (winningWin && !winningWin.disqualified && disqualify) {
+      disqualifiedWin = await setContestWinnerDisqualified(winningWin.id, { reason, by: `admin:${req.user?.id || ''}` });
+    }
     await logAdminAction(req, {
       targetType: 'room_post',
       targetId: postId,
       action: hidden ? 'post_hidden' : 'post_unhidden',
-      details: { roomKey: existing.roomKey, creatorId: existing.creatorId },
+      details: {
+        roomKey: existing.roomKey,
+        creatorId: existing.creatorId,
+        isWinningPost: Boolean(winningWin),
+        winnerId: winningWin?.id || '',
+        disqualifiedWinId: disqualifiedWin?.id || '',
+      },
     });
-    return res.json({ post });
+    if (disqualifiedWin) {
+      await logAdminAction(req, {
+        targetType: 'contest_winner',
+        targetId: disqualifiedWin.id,
+        action: 'contest_win_disqualified',
+        details: { postId, reason, hidden },
+      });
+    }
+    return res.json({ post, winningPost: Boolean(winningWin), disqualifiedWin: disqualifiedWin ? { id: disqualifiedWin.id } : null });
   } catch (error) {
     return handleError(res, error, 'Unable to update that post right now.');
   }
@@ -138,10 +193,23 @@ exports.setCommunityPostPinned = async (req, res) => {
 exports.deleteCommunityPost = async (req, res) => {
   try {
     const postId = String(req.params.postId || '').trim();
+    const { disqualify, reason } = parseDisqualify(req.body);
     const existing = await findRoomPost(postId);
     if (!existing) return res.status(404).json({ message: 'Post not found.' });
+    const winningWin = await findWinningContestForPost(postId);
+    if (disqualify && winningWin && !winningWin.disqualified && reason.length < 3) {
+      return res.status(400).json({ message: 'Enter a short reason for disqualifying the win.' });
+    }
+    // Stamp the win BEFORE deleting: the FK SET NULL clears postId on delete.
+    if (winningWin) {
+      await markContestWinnerPostDeleted(postId, `admin:${req.user?.id || ''}`);
+    }
     const removed = await deleteRoomPost(postId);
     if (!removed) return res.status(404).json({ message: 'Post not found.' });
+    let disqualifiedWin = null;
+    if (winningWin && !winningWin.disqualified && disqualify) {
+      disqualifiedWin = await setContestWinnerDisqualified(winningWin.id, { reason, by: `admin:${req.user?.id || ''}` });
+    }
     await logAdminAction(req, {
       targetType: 'room_post',
       targetId: postId,
@@ -151,9 +219,20 @@ exports.deleteCommunityPost = async (req, res) => {
         creatorId: existing.creatorId,
         likes: existing.likes,
         comments: Array.isArray(existing.comments) ? existing.comments.length : 0,
+        isWinningPost: Boolean(winningWin),
+        winnerId: winningWin?.id || '',
+        disqualifiedWinId: disqualifiedWin?.id || '',
       },
     });
-    return res.json({ success: true });
+    if (disqualifiedWin) {
+      await logAdminAction(req, {
+        targetType: 'contest_winner',
+        targetId: disqualifiedWin.id,
+        action: 'contest_win_disqualified',
+        details: { postId, reason, deletedByOwner: false },
+      });
+    }
+    return res.json({ success: true, winningPost: Boolean(winningWin), disqualifiedWin: disqualifiedWin ? { id: disqualifiedWin.id } : null });
   } catch (error) {
     return handleError(res, error, 'Unable to delete that post right now.');
   }

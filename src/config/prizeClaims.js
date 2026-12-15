@@ -26,12 +26,17 @@ const EXCLUDED_USERNAMES = new Set(
 
 const NGN_BANKS = [
   'Access Bank', 'Guaranty Trust Bank (GTBank)', 'Zenith Bank', 'United Bank for Africa (UBA)',
-  'First Bank of Nigeria', 'Kuda Bank', 'OPay', 'PalmPay', 'Sterling Bank', 'Fidelity Bank',
-  'Wema Bank (ALAT)', 'First City Monument Bank (FCMB)', 'Polaris Bank', 'Unity Bank',
-  'Heritage Bank', 'Keystone Bank', 'Globus Bank', 'Jaiz Bank', 'Suntrust Bank',
-  'Stanbic IBTC Bank', 'Ecobank Nigeria', 'VFD Microfinance Bank', 'Titan Trust Bank',
-  'Signature Bank', 'Providus Bank', 'Parkway-ReadySMS Microfinance Bank',
+  'First Bank of Nigeria', 'Union Bank', 'Kuda Bank', 'OPay', 'PalmPay', 'Moniepoint Microfinance Bank',
+  'Sterling Bank', 'Fidelity Bank', 'Wema Bank (ALAT)', 'First City Monument Bank (FCMB)',
+  'Polaris Bank', 'Unity Bank', 'Heritage Bank', 'Keystone Bank', 'Globus Bank', 'Jaiz Bank',
+  'Suntrust Bank', 'Stanbic IBTC Bank', 'Ecobank Nigeria', 'VFD Microfinance Bank',
+  'Titan Trust Bank', 'Signature Bank', 'Providus Bank', 'Parkway-ReadySMS Microfinance Bank',
   'MintFi Microfinance Bank', 'Rubies Microfinance Bank', 'Safeguard Trust',
+  'Citibank Nigeria', 'Standard Chartered Bank', 'Coronation Merchant Bank',
+  'FBNQuest Merchant Bank', 'FSDH Merchant Bank', 'Lotus Bank', 'Premium Trust Bank',
+  'FairMoney Microfinance Bank', 'Carbon Microfinance Bank', 'NPF Microfinance Bank',
+  'TeamApt Microfinance Bank', 'BC Kash Microfinance Bank', 'Verite Microfinance Bank',
+  'Bosak Microfinance Bank', 'Newedge Finance', 'Kredi Bank',
 ];
 
 const CRYPTO_PROVIDERS = [
@@ -65,6 +70,32 @@ const USD_METHODS = [
   },
 ];
 
+// Users who can never see or claim prizes: team/seed/test accounts listed in
+// CLAIM_EXCLUDED_USERNAMES. Admins are NOT excluded — an admin who genuinely
+// wins a contest is still owed the prize.
+const isClaimEligibleUser = (user) => {
+  if (!user) return false;
+  const username = String(user.username || '').trim().toLowerCase();
+  if (EXCLUDED_USERNAMES.has(username)) return false;
+  return true;
+};
+
+// Normalize a Nigerian phone number to 0XXXXXXXXXX (11 digits).
+// Accepts 0803..., +234803..., 234803..., and 10-digit numbers.
+const normalizeNgPhone = (value) => {
+  let digits = String(value || '').replace(/[^\d]/g, '');
+  if (digits.startsWith('234') && digits.length === 13) digits = `0${digits.slice(3)}`;
+  else if (digits.length === 10) digits = `0${digits}`;
+  return /^0\d{10}$/.test(digits) ? digits : '';
+};
+
+const normalizeAccountNumber = (value) => {
+  const digits = String(value || '').replace(/\D/g, '');
+  return /^\d{10}$/.test(digits) ? digits : '';
+};
+
+const NAME_PATTERN = /^[\p{L} ''.-]{3,80}$/u;
+
 module.exports = {
   CLAIM_WINDOW_DAYS,
   CLAIM_PAYOUT_DAYS,
@@ -75,4 +106,8 @@ module.exports = {
   CRYPTO_PROVIDERS,
   CRYPTO_ASSETS,
   CRYPTO_NETWORKS,
+  isClaimEligibleUser,
+  normalizeNgPhone,
+  normalizeAccountNumber,
+  NAME_PATTERN,
 };

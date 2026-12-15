@@ -1,4 +1,4 @@
-const { listRoomPosts, createRoomPost, toggleRoomLike, addRoomComment, getRoomAds, getFeedVideoAd, findRoomPost, getTopRoomPosts, listRoomDefinitions, getRoomDefinition, isRoomAllowed } = require('../services/roomStore');
+const { listRoomPosts, createRoomPost, toggleRoomLike, addRoomComment, getRoomAds, getFeedVideoAd, findRoomPost, getTopRoomPosts, listRoomDefinitions, getRoomDefinition, isRoomAllowed, deleteRoomPost, findWinningContestForPost, markContestWinnerPostDeleted, countRoomPostsSince } = require('../services/roomStore');
 const { listServingAds } = require('../services/adStore');
 const { getRoomContestData } = require('../services/roomContestStore');
 const { getRoomWinners, getLatestRoomWinner, runContestWinnerJob, getWeekStart } = require('../services/contestWinnerStore');
@@ -28,6 +28,20 @@ const getRoomPosts = async (req, res) => {
   if (!(await isRoomAllowed(roomKey))) return res.status(404).json({ message: 'Room not found.' });
   const [posts, ads] = await Promise.all([listRoomPosts(roomKey), getRoomAdsFor(roomKey)]);
   res.json({ roomKey, posts, ads });
+};
+
+// GET /rooms/:roomKey/new-count?since=<ISO> — count of visible posts created
+// after `since` (defaults to the last 7 days when missing/invalid).
+const getRoomNewPostCount = async (req, res) => {
+  const roomKey = String(req.params.roomKey);
+  if (!(await isRoomAllowed(roomKey))) return res.status(404).json({ message: 'Room not found.' });
+  const sinceParam = String(req.query.since || '');
+  const parsed = sinceParam ? new Date(sinceParam) : null;
+  const since = parsed && !Number.isNaN(parsed.getTime())
+    ? parsed
+    : new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const count = await countRoomPostsSince(roomKey, since);
+  res.json({ roomKey, count, since: since.toISOString() });
 };
 
 const getRoomTop = async (req, res) => {
@@ -147,7 +161,39 @@ const commentPost = async (req, res) => {
   res.json({ post });
 };
 
+// DELETE /rooms/posts/:postId — the post's own creator only. If the post is a
+// contest winner, the first call returns 409 so the client can warn; resubmit
+// with { confirmWinning: true } to proceed. The win itself is never removed —
+// only stamped postDeletedAt/postDeletedBy='owner'.
+const deleteOwnRoomPost = async (req, res) => {
+  const post = await findRoomPost(req.params.postId);
+  if (!post) return res.status(404).json({ message: 'Post not found.' });
+  if (String(post.creatorId) !== String(req.user.id)) {
+    return res.status(403).json({ message: 'You can only delete your own posts.' });
+  }
+  const winningWin = await findWinningContestForPost(post.id);
+  if (winningWin && req.body?.confirmWinning !== true) {
+    return res.status(409).json({
+      code: 'WINNING_POST',
+      message: 'This post is a contest winner. Deleting it will not cancel the prize.',
+      win: {
+        id: winningWin.id,
+        room: winningWin.room,
+        weekStart: winningWin.weekStart,
+        weekEnd: winningWin.weekEnd,
+        prizeAmount: Number(winningWin.prizeAmount || 0),
+      },
+    });
+  }
+  if (winningWin) {
+    await markContestWinnerPostDeleted(post.id, 'owner');
+  }
+  const removed = await deleteRoomPost(post.id);
+  if (!removed) return res.status(404).json({ message: 'Post not found.' });
+  return res.json({ success: true, wasWinningPost: Boolean(winningWin) });
+};
+
 module.exports = {
-  getRooms, getRoomPosts, getRoomTop, getRoomWinner, getRoomWinnerHistory, runWinnerJob, getFeedAd, getPayoutBanks, getPayoutSettings, savePayoutSettings,
-  createPost, likePost, commentPost,
+  getRooms, getRoomPosts, getRoomNewPostCount, getRoomTop, getRoomWinner, getRoomWinnerHistory, runWinnerJob, getFeedAd, getPayoutBanks, getPayoutSettings, savePayoutSettings,
+  createPost, likePost, commentPost, deleteOwnRoomPost,
 };

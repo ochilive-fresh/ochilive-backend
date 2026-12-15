@@ -42,6 +42,7 @@ router.delete('/rooms/:id', adminController.deleteRoom);
 router.get('/community-rooms', adminRoomController.listCommunityRooms);
 router.patch('/community-rooms/:roomKey', adminRoomController.updateCommunityRoom);
 router.get('/community-rooms/:roomKey/posts', adminRoomController.listCommunityRoomPosts);
+router.get('/community-rooms/posts/:postId/winning-win', adminRoomController.getPostWinningWin);
 router.post('/community-rooms/posts/:postId/likes', adminRoomController.adjustCommunityPostLikes);
 router.post('/community-rooms/posts/:postId/visibility', adminRoomController.setCommunityPostHidden);
 router.post('/community-rooms/posts/:postId/pin', adminRoomController.setCommunityPostPinned);

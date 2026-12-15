@@ -6,12 +6,15 @@ const {
   CLAIM_WINDOW_DAYS,
   CLAIM_PAYOUT_DAYS,
   PRIZE_NGN_RATE,
-  EXCLUDED_USERNAMES,
   NGN_BANKS,
   USD_METHODS,
   CRYPTO_PROVIDERS,
   CRYPTO_ASSETS,
   CRYPTO_NETWORKS,
+  isClaimEligibleUser,
+  normalizeNgPhone,
+  normalizeAccountNumber,
+  NAME_PATTERN,
 } = require('../config/prizeClaims');
 
 const ROOM_LABELS = { 'dark-humor': 'Dark Humor', jokes: 'Jokes' };
@@ -20,13 +23,7 @@ const MAX_RESUBMISSIONS = 1;
 
 const claimWindowCutoff = () => new Date(Date.now() - CLAIM_WINDOW_DAYS * 24 * 60 * 60 * 1000);
 
-const isEligibleUser = (user) => {
-  if (!user) return false;
-  if (user.role === 'admin' || user.accountType === 'admin') return false;
-  const username = String(user.username || '').trim().toLowerCase();
-  if (EXCLUDED_USERNAMES.has(username)) return false;
-  return true;
-};
+const isEligibleUser = isClaimEligibleUser;
 
 const maskClaim = (claim) => ({
   id: claim.id,
@@ -54,8 +51,11 @@ const serializeWin = (winner, claim) => ({
   prizeAmount: Number(winner.prizeAmount || 0),
   prizeCurrency: winner.prizeCurrency || 'USD',
   postId: winner.postId || '',
+  postDeleted: !winner.postId || Boolean(winner.postDeletedAt),
+  disqualified: Boolean(winner.disqualified),
+  disqualifiedReason: winner.disqualifiedReason || '',
   claim: claim ? maskClaim(claim) : null,
-  claimable: !claim || (claim.status === 'rejected' && Number(claim.resubmissionCount || 0) < MAX_RESUBMISSIONS),
+  claimable: !winner.disqualified && (!claim || (claim.status === 'rejected' && Number(claim.resubmissionCount || 0) < MAX_RESUBMISSIONS)),
 });
 
 const notifyClaim = (userId, comment) => createNotification({
@@ -92,7 +92,7 @@ exports.getClaimConfig = async (req, res) => {
 const loadUserWins = async (userId) => {
   const cutoff = claimWindowCutoff();
   const winners = await prisma.contestWinner.findMany({
-    where: { userId: String(userId), createdAt: { gte: cutoff } },
+    where: { userId: String(userId), createdAt: { gte: cutoff }, disqualified: false },
     orderBy: { createdAt: 'desc' },
     take: 20,
   });
@@ -140,17 +140,22 @@ const validateDetails = (currency, method, details) => {
 
   if (currency === 'NGN') {
     if (method !== 'ngn_bank') return { error: 'Unsupported payout method.' };
+    const fields = {};
     const accountHolderName = cleanString(d.accountHolderName, 100);
     const bank = cleanString(d.bank, 100);
-    const accountNumber = cleanString(d.accountNumber, 20);
-    const phone = cleanString(d.phone, 25);
-    if (accountHolderName.length < 2) return { error: 'Enter the account holder name.' };
-    if (!NGN_BANKS.includes(bank)) return { error: 'Choose a bank from the list.' };
-    if (!/^\d{10}$/.test(accountNumber)) return { error: 'Nigerian account numbers must be exactly 10 digits.' };
-    const phoneDigits = phone.replace(/\D/g, '');
-    if (phoneDigits.length < 7 || phoneDigits.length > 15) return { error: 'Enter a valid phone number.' };
+    const accountNumber = normalizeAccountNumber(d.accountNumber);
+    const phone = normalizeNgPhone(d.phone);
+    if (!NAME_PATTERN.test(accountHolderName)) fields.accountHolderName = 'Enter the account holder name (letters, spaces, hyphens, apostrophes or periods, 3–80 characters).';
+    // Accept the canonical bank name or any typed name matching a bank.
+    const bankMatch = NGN_BANKS.find((b) => b.toLowerCase() === bank.toLowerCase()) || (NGN_BANKS.includes(bank) ? bank : '');
+    if (!bankMatch) fields.bank = 'Choose your bank from the list.';
+    if (!accountNumber) fields.accountNumber = 'Account number must be exactly 10 digits.';
+    if (!phone) fields.phone = 'Enter a valid phone number (e.g. 0803 000 0000, +234 803 000 0000).';
+    if (Object.keys(fields).length) {
+      return { error: Object.values(fields)[0], fields };
+    }
     return {
-      details: { accountHolderName, bank, accountNumber, phone },
+      details: { accountHolderName, bank: bankMatch, accountNumber, phone },
       accountLast4: accountNumber.slice(-4),
     };
   }
@@ -219,6 +224,9 @@ exports.submitClaim = async (req, res) => {
     if (!winner || String(winner.userId) !== String(req.user.id) || !isEligibleUser(user)) {
       return fail(res, 404, 'Win not found.');
     }
+    if (winner.disqualified) {
+      return fail(res, 403, `This win was disqualified.${winner.disqualifiedReason ? ` ${winner.disqualifiedReason}` : ''}`);
+    }
     if (new Date(winner.createdAt) < claimWindowCutoff()) {
       return fail(res, 410, 'This win is outside the claim window and can no longer be claimed.');
     }
@@ -233,18 +241,15 @@ exports.submitClaim = async (req, res) => {
     }
 
     const amountUsd = Number(winner.prizeAmount || 0);
-    let amountNgn = null;
-    let rateUsed = null;
-    if (currency === 'NGN') {
-      if (!PRIZE_NGN_RATE) {
-        return fail(res, 503, 'Naira payouts are unavailable until PRIZE_NGN_RATE is configured on the backend.');
-      }
-      rateUsed = PRIZE_NGN_RATE;
-      amountNgn = Math.round(amountUsd * PRIZE_NGN_RATE);
-    }
+    // No automatic FX conversion: the prize is always $X USD. For NGN bank
+    // payouts the admin converts manually at payment time.
+    const amountNgn = null;
+    const rateUsed = null;
 
     const validated = validateDetails(currency, method, req.body?.details);
-    if (validated.error) return fail(res, 400, validated.error);
+    if (validated.error) {
+      return res.status(400).json({ message: validated.error, fields: validated.fields || {} });
+    }
 
     const data = {
       userId: String(req.user.id),
@@ -287,8 +292,11 @@ exports.submitClaim = async (req, res) => {
 // Admin endpoints (mounted under /admin which already applies adminGuard)
 // ---------------------------------------------------------------------------
 
+const { findRoomPost } = require('../services/roomStore');
+
 const winnerInfo = async (claim) => {
   const winner = await prisma.contestWinner.findUnique({ where: { id: claim.winnerId } }).catch(() => null);
+  const post = winner?.postId ? await findRoomPost(winner.postId).catch(() => null) : null;
   return {
     winnerId: claim.winnerId,
     room: winner?.room || '',
@@ -299,6 +307,10 @@ const winnerInfo = async (claim) => {
     prizeCurrency: winner?.prizeCurrency || 'USD',
     postId: winner?.postId || '',
     postText: winner?.postText || '',
+    postExists: Boolean(post),
+    postDeletedBy: winner?.postDeletedBy || '',
+    disqualified: Boolean(winner?.disqualified),
+    disqualifiedReason: winner?.disqualifiedReason || '',
     userId: claim.userId,
   };
 };

@@ -212,6 +212,8 @@ model RoomPost {
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
 
+  contestWinners          ContestWinner[]
+
   @@index([roomKey, createdAt])
   @@index([creatorId])
 }
@@ -257,8 +259,9 @@ model ContestWinner {
   room             String
   weekStart        DateTime
   weekEnd          DateTime
-  postId           String   @default("")
-  userId           String   @default("")
+  postId             String?
+  post               RoomPost? @relation(fields: [postId], references: [id], onDelete: SetNull)
+  userId             String    @default("")
   userName         String   @default("")
   userUsername     String   @default("")
   userAvatar       String   @default("")
@@ -269,6 +272,11 @@ model ContestWinner {
   postMediaUrl     String   @default("")
   postThumbnailUrl String   @default("")
   postMediaType    String   @default("text")
+  disqualified       Boolean   @default(false)
+  disqualifiedReason String    @default("")
+  disqualifiedBy     String    @default("")
+  postDeletedAt      DateTime?
+  postDeletedBy      String    @default("")
   notifiedAt       DateTime?
   celebratedAt     DateTime?
   createdAt        DateTime @default(now())

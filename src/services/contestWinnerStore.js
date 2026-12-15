@@ -165,7 +165,8 @@ const serializeWinner = (winner, post, userExists) => ({
 
 const getRoomWinners = async (roomKey, limit = 10) => {
   const winners = await prisma.contestWinner.findMany({
-    where: { room: String(roomKey), postId: { not: '' } },
+    // postId is nullable (ON DELETE SET NULL): a removed post must not hide the win.
+    where: { room: String(roomKey), OR: [{ postId: { not: '' } }, { postId: null }] },
     orderBy: { weekStart: 'desc' },
     take: Math.min(Math.max(limit, 1), 50),
   });

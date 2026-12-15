@@ -317,8 +317,54 @@ const getFeedVideoAd = () => {
 
 const clearRoomStore = async () => prisma.roomPost.deleteMany({});
 
+// Winning-post helpers. The ContestWinner row is a frozen record: deleting a
+// post must never remove it (the postId FK is ON DELETE SET NULL), but we still
+// stamp when/who removed the post so the UI can show "Post removed".
+const findWinningContestForPost = async (postId) => {
+  if (!postId) return null;
+  return prisma.contestWinner.findFirst({
+    where: { postId: String(postId) },
+    orderBy: { createdAt: 'desc' },
+  });
+};
+
+const markContestWinnerPostDeleted = async (postId, deletedBy) => {
+  if (!postId) return { count: 0 };
+  // Capture ids first: the FK SET NULL clears postId when the post row goes.
+  const winners = await prisma.contestWinner.findMany({
+    where: { postId: String(postId) },
+    select: { id: true },
+  });
+  if (!winners.length) return { count: 0 };
+  await prisma.contestWinner.updateMany({
+    where: { id: { in: winners.map((w) => w.id) } },
+    data: { postDeletedAt: new Date(), postDeletedBy: String(deletedBy || '') },
+  });
+  return { count: winners.length, winnerIds: winners.map((w) => w.id) };
+};
+
+const setContestWinnerDisqualified = async (winnerId, { reason = '', by = '' } = {}) => {
+  return prisma.contestWinner.update({
+    where: { id: String(winnerId) },
+    data: {
+      disqualified: true,
+      disqualifiedReason: String(reason || '').slice(0, 300),
+      disqualifiedBy: String(by || ''),
+    },
+  });
+};
+
+const countRoomPostsSince = async (roomKey, since) => {
+  const date = since instanceof Date ? since : new Date(since);
+  if (Number.isNaN(date.getTime())) return 0;
+  return prisma.roomPost.count({
+    where: { roomKey: String(roomKey), hidden: false, createdAt: { gt: date } },
+  });
+};
+
 module.exports = {
   listRoomPosts, createRoomPost, findRoomPost, toggleRoomLike, addRoomComment, getTopRoomPosts, getRoomAds, getFeedVideoAd, clearRoomStore,
   listRoomDefinitions, getRoomDefinition, isRoomAllowed, setRoomActive,
   listAdminRoomSummaries, listAdminRoomPosts, adjustRoomPostLikes, setRoomPostHidden, setRoomPostPinned, deleteRoomPost,
+  findWinningContestForPost, markContestWinnerPostDeleted, setContestWinnerDisqualified, countRoomPostsSince,
 };
