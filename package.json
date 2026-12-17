@@ -7,7 +7,8 @@
     "start": "node src/server.js",
     "postinstall": "prisma generate",
     "dev": "nodemon src/server.js",
-    "test": "node scripts/test-db-reset.js && node --test --test-concurrency=1"
+    "test": "node scripts/test-db-reset.js && node --test --test-concurrency=1",
+    "announce:backfill": "node scripts/backfill-announcement.js"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

@@ -19,6 +19,7 @@ const describeNotification = (notification) => {
     'follow-back': `${actor} followed you back.`,
     reshare: `${actor} reshared your post.`,
     mention: `${actor} mentioned you in a post.`,
+    announcement: notification.comment || `${actor} posted an announcement.`,
   };
   return descriptions[notification.type] || `${actor} interacted with your content.`;
 };
@@ -141,7 +142,7 @@ const getNotifications = async (req, res) => {
   const notifications = records.map((item) => ({
     ...item,
     id: item.id || item._id?.toString(),
-    title: { like: 'Video liked', comment: 'New comment', save: 'Video saved', follow: 'New follower', 'follow-back': 'Followed back', reshare: 'Post reshared', mention: 'Mentioned in a post', 'contest-win': 'Contest winner!', 'prize-claim': 'Prize claim update' }[item.type] || 'New activity',
+    title: { like: 'Video liked', comment: 'New comment', save: 'Video saved', follow: 'New follower', 'follow-back': 'Followed back', reshare: 'Post reshared', mention: 'Mentioned in a post', 'contest-win': 'Contest winner!', 'prize-claim': 'Prize claim update', 'announcement': 'Announcement' }[item.type] || 'New activity',
     description: item.type === 'prize-claim' ? (item.comment || '') : describeNotification(item),
     actor: item.actorName || item.actorUsername,
     username: item.actorUsername ? `@${item.actorUsername.replace(/^@/, '')}` : '',

@@ -1,9 +1,10 @@
 const express = require('express');
 const authenticate = require('../middleware/authGuard');
 const optionalAuth = require('../middleware/optionalAuthGuard');
+const editRateLimit = require('../middleware/editRateLimit');
 const {
   getRooms, getRoomPosts, getRoomNewPostCount, getRoomTop, getRoomWinner, getRoomWinnerHistory, getFeedAd, getPayoutBanks, getPayoutSettings, savePayoutSettings,
-  createPost, likePost, commentPost, deleteOwnRoomPost,
+  createPost, likePost, commentPost, updateOwnRoomPost, deleteOwnRoomPost,
 } = require('../controllers/roomController');
 
 const router = express.Router();
@@ -20,6 +21,7 @@ router.get('/:roomKey/posts', optionalAuth, getRoomPosts);
 router.post('/:roomKey/posts', authenticate, createPost);
 router.post('/posts/:postId/like', authenticate, likePost);
 router.post('/posts/:postId/comments', authenticate, commentPost);
+router.patch('/posts/:postId', authenticate, editRateLimit, updateOwnRoomPost);
 router.delete('/posts/:postId', authenticate, deleteOwnRoomPost);
 
 module.exports = router;

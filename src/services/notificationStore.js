@@ -3,7 +3,7 @@ const { emitToUser } = require('./realtime');
 
 const NOTIFICATION_FIELDS = [
   'recipientId', 'actorId', 'actorName', 'actorUsername', 'actorProfilePictureUrl',
-  'type', 'videoId', 'videoTitle', 'comment', 'commentId', 'roomKey', 'roomPostId',
+  'type', 'videoId', 'videoTitle', 'comment', 'commentId', 'roomKey', 'roomPostId', 'announcementId',
 ];
 
 const createNotification = async (notification) => {

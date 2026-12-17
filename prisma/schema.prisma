@@ -149,6 +149,7 @@ model Notification {
   commentId              String    @default("")
   roomKey                String    @default("")
   roomPostId             String    @default("")
+  announcementId         String    @default("")
   readAt                 DateTime?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
@@ -210,6 +211,7 @@ model RoomPost {
   likedBy                 String[] @default([])
   comments                Json     @default("[]")
   createdAt               DateTime @default(now())
+  editedAt                DateTime?
   updatedAt               DateTime @updatedAt
 
   contestWinners          ContestWinner[]
@@ -424,4 +426,14 @@ model UserTermsAcceptance {
 
   @@unique([userId, version])
   @@index([userId])
+}
+
+model UserAnnouncement {
+  id             String   @id @default(cuid())
+  userId         String
+  announcementId String
+  seenAt         DateTime @default(now())
+
+  @@unique([userId, announcementId])
+  @@index([announcementId])
 }

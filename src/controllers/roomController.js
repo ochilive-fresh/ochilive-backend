@@ -1,4 +1,4 @@
-const { listRoomPosts, createRoomPost, toggleRoomLike, addRoomComment, getRoomAds, getFeedVideoAd, findRoomPost, getTopRoomPosts, listRoomDefinitions, getRoomDefinition, isRoomAllowed, deleteRoomPost, findWinningContestForPost, markContestWinnerPostDeleted, countRoomPostsSince } = require('../services/roomStore');
+const { listRoomPosts, createRoomPost, toggleRoomLike, addRoomComment, getRoomAds, getFeedVideoAd, findRoomPost, getTopRoomPosts, listRoomDefinitions, getRoomDefinition, isRoomAllowed, deleteRoomPost, findWinningContestForPost, markContestWinnerPostDeleted, countRoomPostsSince, updateRoomPostText } = require('../services/roomStore');
 const { listServingAds } = require('../services/adStore');
 const { getRoomContestData } = require('../services/roomContestStore');
 const { getRoomWinners, getLatestRoomWinner, runContestWinnerJob, getWeekStart } = require('../services/contestWinnerStore');
@@ -161,6 +161,30 @@ const commentPost = async (req, res) => {
   res.json({ post });
 };
 
+// PATCH /rooms/posts/:postId — the post's own creator only. Text-only edit;
+// likes, comments, media, createdAt and contest standing are never touched.
+// Any ContestWinner row for the post blocks editing entirely.
+const updateOwnRoomPost = async (req, res) => {
+  const post = await findRoomPost(req.params.postId);
+  if (!post) return res.status(404).json({ message: 'Post not found.' });
+  if (String(post.creatorId) !== String(req.user.id)) {
+    return res.status(403).json({ message: 'You can only edit your own posts.' });
+  }
+  if (await findWinningContestForPost(post.id)) {
+    return res.status(409).json({
+      code: 'WINNING_POST',
+      message: "This post can't be edited because it was a contest winner.",
+    });
+  }
+  const text = String(req.body?.text ?? '').trim();
+  if (!text && !post.mediaUrl) {
+    return res.status(400).json({ message: 'Post text cannot be empty.' });
+  }
+  const updated = await updateRoomPostText(post.id, text);
+  if (!updated) return res.status(404).json({ message: 'Post not found.' });
+  return res.json({ post: updated });
+};
+
 // DELETE /rooms/posts/:postId — the post's own creator only. If the post is a
 // contest winner, the first call returns 409 so the client can warn; resubmit
 // with { confirmWinning: true } to proceed. The win itself is never removed —
@@ -195,5 +219,5 @@ const deleteOwnRoomPost = async (req, res) => {
 
 module.exports = {
   getRooms, getRoomPosts, getRoomNewPostCount, getRoomTop, getRoomWinner, getRoomWinnerHistory, runWinnerJob, getFeedAd, getPayoutBanks, getPayoutSettings, savePayoutSettings,
-  createPost, likePost, commentPost, deleteOwnRoomPost,
+  createPost, likePost, commentPost, updateOwnRoomPost, deleteOwnRoomPost,
 };

@@ -24,6 +24,7 @@ const normalize = (post) => ({
   likedBy: Array.isArray(post.likedBy) ? post.likedBy.map(String) : [],
   comments: Array.isArray(post.comments) ? post.comments : [],
   createdAt: post.createdAt ? new Date(post.createdAt).toISOString() : new Date().toISOString(),
+  editedAt: post.editedAt ? new Date(post.editedAt).toISOString() : null,
 });
 
 const listRoomPosts = async (roomKey, limit = null, { includeHidden = false } = {}) => {
@@ -294,6 +295,16 @@ const setRoomPostPinned = async (postId, pinned) => {
   return post ? normalize(post) : null;
 };
 
+// Edit only touches `text` and stamps `editedAt` — likes, comments, media,
+// createdAt and ranking fields are never modified here.
+const updateRoomPostText = async (postId, text) => {
+  const post = await prisma.roomPost.update({
+    where: { id: String(postId) },
+    data: { text: String(text || ''), editedAt: new Date() },
+  });
+  return post ? normalize(post) : null;
+};
+
 const deleteRoomPost = async (postId) => {
   const post = await prisma.roomPost.findUnique({ where: { id: String(postId) } });
   if (!post) return null;
@@ -366,5 +377,6 @@ module.exports = {
   listRoomPosts, createRoomPost, findRoomPost, toggleRoomLike, addRoomComment, getTopRoomPosts, getRoomAds, getFeedVideoAd, clearRoomStore,
   listRoomDefinitions, getRoomDefinition, isRoomAllowed, setRoomActive,
   listAdminRoomSummaries, listAdminRoomPosts, adjustRoomPostLikes, setRoomPostHidden, setRoomPostPinned, deleteRoomPost,
+  updateRoomPostText,
   findWinningContestForPost, markContestWinnerPostDeleted, setContestWinnerDisqualified, countRoomPostsSince,
 };

@@ -3,6 +3,13 @@ const { createToken, sanitizeUser, isValidEmail, isStrongPassword } = require('.
 const { findByEmail, findUsersByEmail, countUsersByEmail, findByUsername, createUser, usernameExists, storePasswordReset, getPasswordReset, deletePasswordReset, updateById } = require('../services/userStore');
 const { sendOtpEmail, sendPasswordResetEmail } = require('../services/emailService');
 const { getUsernameValidation, normalizeUsername } = require('../utils/usernamePolicy');
+const { ensureAnnouncementAlert } = require('../services/announcementStore');
+
+// Fire-and-forget: never block signup on the announcement alert.
+const deliverAnnouncementAlert = (user) => {
+  if (!user?.id) return;
+  ensureAnnouncementAlert(user.id, { username: user.username }).catch(() => {});
+};
 
 const getOtp = () => Math.floor(100000 + Math.random() * 900000).toString();
 const hashCode = (code) => crypto.createHash('sha256').update(code).digest('hex');
@@ -63,6 +70,7 @@ const createGoogleAccount = async ({ name, email, picture }) => {
   };
 
   await createUser(newUser);
+  deliverAnnouncementAlert(newUser);
   return { status: 201, message: 'Google account created successfully.', user: newUser };
 };
 
@@ -142,6 +150,7 @@ exports.registerUser = async (req, res) => {
     return res.status(500).json({ message: 'Unable to create your account right now.' });
   }
 
+  deliverAnnouncementAlert(newUser);
   return res.status(201).json({
     message: 'Account created successfully.',
     token: createToken(newUser),
