@@ -2,6 +2,7 @@
 require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
 const express = require('express');
 const cors = require('cors');
+const compression = require('compression');
 const { createServer } = require('http');
 const { Server } = require('socket.io');
 const { verifyToken } = require('./utils/auth');
@@ -22,7 +23,23 @@ process.on('uncaughtException', (error) => {
 });
 
 app.use('/uploads', express.static(require('path').join(__dirname, 'uploads')));
+app.use(compression());
 app.use(express.json());
+
+// Short private cache for slow-changing read endpoints — cuts repeat-download
+// bandwidth without serving stale writes (all are GET, user-scoped or public).
+const READ_CACHE_PATTERNS = [
+  /^\/rooms$/,
+  /^\/rooms\/[^/]+\/(top|winner|winners)$/,
+  /^\/claims\/config$/,
+  /^\/ads$/,
+];
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET' && READ_CACHE_PATTERNS.some((pattern) => pattern.test(req.path))) {
+    res.set('Cache-Control', 'private, max-age=30');
+  }
+  return next();
+});
 
 const normalizeOrigins = (value) => {
   if (!value) return [];
@@ -127,16 +144,6 @@ io.on('connection', (socket) => {
     },
   });
 
-  const interval = setInterval(() => {
-    socket.emit('dashboard:update', {
-      totals: {
-        liveRooms: 18 + Math.floor(Math.random() * 3),
-        viewers: 12400 + Math.floor(Math.random() * 250),
-        walletBalance: 12480 + Math.floor(Math.random() * 300),
-      },
-    });
-  }, 15000);
-
   // ===== MESSAGING EVENTS =====
 
   // Join conversation room
@@ -202,7 +209,6 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
-    clearInterval(interval);
     console.log('Socket disconnected:', socket.id);
   });
 });

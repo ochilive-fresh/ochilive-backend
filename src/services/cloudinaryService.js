@@ -1,3 +1,5 @@
+const crypto = require('crypto');
+
 let cloudinary;
 
 const getCloudinary = () => {
@@ -67,8 +69,57 @@ const getOptimizedMediaUrl = (publicId, resourceType = 'image') => {
   });
 };
 
+const parseCloudinaryUrl = () => {
+  const match = String(process.env.CLOUDINARY_URL || '').match(/cloudinary:\/\/([^:]+):([^@]+)@([^/]+)/);
+  if (!match) {
+    throw new Error('Cloudinary is not configured. Add CLOUDINARY_URL to backend/.env.');
+  }
+  return { apiKey: match[1], apiSecret: match[2], cloudName: match[3] };
+};
+
+const createUploadSignature = (params) => {
+  const { apiSecret } = parseCloudinaryUrl();
+  const payload = Object.keys(params)
+    .sort()
+    .map((key) => `${key}=${params[key]}`)
+    .join('&') + apiSecret;
+  return crypto.createHash('sha1').update(payload).digest('hex');
+};
+
+const ALLOWED_SIGN_FOLDERS = /^ochi-(live|ads)\/[a-zA-Z0-9/_-]+$/;
+
+const getUploadCredentials = ({ resourceType, folder } = {}) => {
+  ensureCloudinaryConfig();
+  const { apiKey, cloudName } = parseCloudinaryUrl();
+  const type = resourceType === 'video' ? 'video' : 'image';
+  const targetFolder = String(folder || 'ochi-live/uploads');
+  if (!ALLOWED_SIGN_FOLDERS.test(targetFolder)) {
+    throw new Error('Unsupported upload folder.');
+  }
+  const timestamp = Math.floor(Date.now() / 1000);
+  const publicId = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+  const params = { folder: targetFolder, public_id: publicId, timestamp: String(timestamp) };
+  const signature = createUploadSignature(params);
+  return {
+    cloudName,
+    apiKey,
+    uploadUrl: `https://api.cloudinary.com/v1_1/${cloudName}/${type}/upload`,
+    resourceType: type,
+    params: { ...params, api_key: apiKey, signature },
+  };
+};
+
+const getResourceDetails = async (publicId, resourceType = 'image') => {
+  ensureCloudinaryConfig();
+  return getCloudinary().api.resource(String(publicId), {
+    resource_type: resourceType === 'video' ? 'video' : 'image',
+  });
+};
+
 module.exports = {
   uploadBuffer,
   getVideoThumbnailUrl,
   getOptimizedMediaUrl,
+  getUploadCredentials,
+  getResourceDetails,
 };

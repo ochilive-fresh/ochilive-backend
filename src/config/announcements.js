@@ -6,8 +6,8 @@
 const ANNOUNCEMENTS = {
   'comments-live-2026-12': {
     id: 'comments-live-2026-12',
-    title: 'Comments are now live!',
-    alertText: 'Comments are now live! You can comment on your favorite posts. Sorry for the inconvenience, and thank you for waiting.',
+    title: 'Comments Are Back!',
+    alertText: 'Comments are back! The comment section is fully operational again. Thanks for your patience!',
   },
 };
 
