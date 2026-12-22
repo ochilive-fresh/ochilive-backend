@@ -1,4 +1,5 @@
 const prisma = require('../db/prisma');
+const { deadMediaWhere } = require('../utils/deadMedia');
 
 const makeId = () => `video_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -83,7 +84,7 @@ const listPublishedVideos = async () => {
 
 const listVideosByCreator = async (creatorId) => {
   const videos = await prisma.video.findMany({
-    where: { creatorId: String(creatorId), status: { in: ['published', 'queued'] } },
+    where: { creatorId: String(creatorId), status: { in: ['published', 'queued'] }, ...deadMediaWhere() },
     orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
   });
   return videos.map(normalizeVideo);

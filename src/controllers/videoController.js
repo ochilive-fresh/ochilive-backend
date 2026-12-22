@@ -2,6 +2,7 @@ const prisma = require('../db/prisma');
 const { createVideo } = require('../services/videoStore');
 const { findById } = require('../services/userStore');
 const { getRoomFeedPool, mergeRoomPosts, hasMoreRoomPosts, normalizeRoomState } = require('../services/roomFeedStore');
+const { deadMediaWhere } = require('../utils/deadMedia');
 
 const toFeedPayload = (video) => ({
   ...video,
@@ -87,7 +88,7 @@ const visibilityFilter = (viewer) => {
   const or = [{ visibility: 'public' }];
   if (followingIds.length) or.push({ visibility: 'followers', creatorId: { in: followingIds } });
   if (viewerId) or.push({ visibility: 'private', creatorId: viewerId });
-  return { status: 'published', OR: or };
+  return { status: 'published', OR: or, ...deadMediaWhere() };
 };
 
 const FEED_PAGE_SIZE = 50;
@@ -177,7 +178,7 @@ const getFollowingVideos = async (userId) => {
   if (!userId) return [];
 
   const videos = await prisma.video.findMany({
-    where: { status: 'published', creatorId: String(userId) },
+    where: { status: 'published', creatorId: String(userId), ...deadMediaWhere() },
     orderBy: { createdAt: 'desc' },
     take: 25,
   });

@@ -1,4 +1,5 @@
 const prisma = require('../db/prisma');
+const { deadMediaWhere } = require('../utils/deadMedia');
 
 const ads = [
   { id: 'ochi-ad-1', advertiserName: 'Bazaart', headline: 'Create better moments', description: 'Discover tools made for creators.', logoText: 'B', logoUrl: '', ctaLabel: 'Explore', targetUrl: 'https://www.bazaart.com/', mediaType: 'image' },
@@ -29,7 +30,7 @@ const normalize = (post) => ({
 
 const listRoomPosts = async (roomKey, limit = null, { includeHidden = false } = {}) => {
   const posts = await prisma.roomPost.findMany({
-    where: { roomKey: String(roomKey), ...(includeHidden ? {} : { hidden: false }) },
+    where: { roomKey: String(roomKey), ...(includeHidden ? {} : { hidden: false }), ...deadMediaWhere() },
     orderBy: [{ pinned: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }],
     ...(limit ? { take: limit } : {}),
   });
@@ -369,7 +370,7 @@ const countRoomPostsSince = async (roomKey, since) => {
   const date = since instanceof Date ? since : new Date(since);
   if (Number.isNaN(date.getTime())) return 0;
   return prisma.roomPost.count({
-    where: { roomKey: String(roomKey), hidden: false, createdAt: { gt: date } },
+    where: { roomKey: String(roomKey), hidden: false, createdAt: { gt: date }, ...deadMediaWhere() },
   });
 };
 

@@ -4,6 +4,7 @@ const { getUsernameValidation, normalizeUsername } = require('../utils/usernameP
 const { createNotification } = require('../services/notificationStore');
 const { getComedianAccess } = require('../config/comedianLevels');
 const { summarizeRatings, upsertRating } = require('../services/ratingStore');
+const { deadMediaWhere } = require('../utils/deadMedia');
 
 const getWelcomeStatus = async (req, res) => {
   const user = await findById(req.user.id);
@@ -288,7 +289,7 @@ const getPosts = async (req, res) => {
   if (viewerId === String(user.id)) visibility.push('private');
   const statuses = viewerId === String(user.id) ? ['published', 'queued'] : ['published'];
   const posts = await prisma.video.findMany({
-    where: { creatorId: user.id, status: { in: statuses }, visibility: { in: visibility } },
+    where: { creatorId: user.id, status: { in: statuses }, visibility: { in: visibility }, ...deadMediaWhere() },
     orderBy: { createdAt: 'desc' },
   });
   return res.json(posts.map((post) => ({
