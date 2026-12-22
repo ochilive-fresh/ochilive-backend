@@ -6,6 +6,7 @@ const {
   getVideoThumbnailUrl,
   getOptimizedMediaUrl,
 } = require('../services/cloudinaryService');
+const r2 = require('../services/r2Service');
 
 const router = express.Router();
 
@@ -50,6 +51,72 @@ router.post('/finalize', authenticate, async (req, res) => {
   } catch (error) {
     console.error('Cloudinary finalize failed:', error?.message);
     const status = error.message?.includes('not found') ? 404 : 502;
+    return res.status(status).json({ message: 'Uploaded file could not be confirmed. Please try again.' });
+  }
+});
+
+// ===== Cloudflare R2 direct uploads =====
+// The browser PUTs the file straight to R2 with a short-lived presigned URL;
+// Render never sees the bytes. /r2/finalize confirms the object exists and
+// returns the same payload shape the media endpoints have always produced.
+
+router.post('/r2/sign', authenticate, async (req, res) => {
+  try {
+    if (!r2.isConfigured()) {
+      return res.status(503).json({ message: 'Storage is not configured.' });
+    }
+    const { kind = 'media', resourceType = 'image', contentType, fileName } = req.body || {};
+    const upload = await r2.createPresignedUpload({
+      userId: req.user.id,
+      kind: kind === 'thumb' ? 'thumb' : 'media',
+      resourceType,
+      contentType,
+      fileName,
+    });
+    return res.json({ upload });
+  } catch (error) {
+    const status = error.message?.includes('not configured') ? 503 : 400;
+    return res.status(status).json({ message: error.message || 'Unable to prepare upload.' });
+  }
+});
+
+router.post('/r2/finalize', authenticate, async (req, res) => {
+  try {
+    if (!r2.isConfigured()) {
+      return res.status(503).json({ message: 'Storage is not configured.' });
+    }
+    const { key, thumbKey, resourceType = 'image', width, height, duration } = req.body || {};
+    if (!r2.isOwnedKey(key, req.user.id)) {
+      return res.status(400).json({ message: 'Invalid upload reference.' });
+    }
+    const type = resourceType === 'video' ? 'video' : 'image';
+    const meta = await r2.headObject(key);
+    if (!meta.size) {
+      return res.status(404).json({ message: 'Uploaded file could not be confirmed. Please try again.' });
+    }
+    let thumbnailUrl = '';
+    if (thumbKey) {
+      if (!r2.isOwnedKey(thumbKey, req.user.id)) {
+        return res.status(400).json({ message: 'Invalid thumbnail reference.' });
+      }
+      const thumbMeta = await r2.headObject(thumbKey).catch(() => null);
+      if (thumbMeta?.size) thumbnailUrl = r2.publicUrlFor(thumbKey);
+    }
+    const publicUrl = r2.publicUrlFor(key);
+    return res.status(201).json({
+      message: 'File uploaded.',
+      url: publicUrl,
+      mediaUrl: publicUrl,
+      thumbnailUrl: thumbnailUrl || (type === 'image' ? publicUrl : ''),
+      publicId: key,
+      resourceType: type,
+      duration: duration != null ? Number(duration) || null : null,
+      width: width != null ? Number(width) || null : null,
+      height: height != null ? Number(height) || null : null,
+    });
+  } catch (error) {
+    console.error('R2 finalize failed:', error?.message);
+    const status = error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === 404 ? 404 : 502;
     return res.status(status).json({ message: 'Uploaded file could not be confirmed. Please try again.' });
   }
 });
