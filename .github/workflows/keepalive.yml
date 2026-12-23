@@ -1,0 +1,28 @@
+name: Backend keep-alive
+
+# Render free-tier web services spin down after ~15 minutes without inbound
+# traffic. Pinging /healthz every 5 minutes keeps the backend warm so users
+# never hit a cold start.
+#
+# Required repo variable (Settings → Secrets and variables → Actions → Variables):
+#   BACKEND_HEALTH_URL — e.g. https://ochilive-backend.onrender.com/healthz
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping backend health endpoint
+        run: |
+          url="${{ vars.BACKEND_HEALTH_URL }}"
+          if [ -z "$url" ]; then
+            echo "BACKEND_HEALTH_URL variable is not set — skipping."
+            exit 0
+          fi
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 "$url" || true)
+          echo "GET $url -> $code"
+          # 000/5xx just means the service is still waking up; that's fine.
