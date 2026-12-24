@@ -92,8 +92,16 @@ const visibilityFilter = (viewer) => {
 };
 
 const FEED_PAGE_SIZE = 50;
+const MIN_FEED_PAGE_SIZE = 5;
+const MAX_FEED_PAGE_SIZE = 50;
 
-const getForYouVideos = async (viewer, cursors = {}) => {
+const clampFeedPageSize = (value) => {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return FEED_PAGE_SIZE;
+  return Math.min(MAX_FEED_PAGE_SIZE, Math.max(MIN_FEED_PAGE_SIZE, parsed));
+};
+
+const getForYouVideos = async (viewer, cursors = {}, pageSize = FEED_PAGE_SIZE) => {
   const seenPostIds = await getSeenPostIds(viewer);
   const seenList = [...seenPostIds];
   const base = visibilityFilter(viewer);
@@ -114,17 +122,17 @@ const getForYouVideos = async (viewer, cursors = {}) => {
   const unseen = await prisma.video.findMany({
     where: unseenWhere,
     orderBy: { createdAt: 'desc' },
-    take: FEED_PAGE_SIZE,
+    take: pageSize,
   });
 
   let seen = [];
   let fetchedSeen = false;
-  if (unseen.length < FEED_PAGE_SIZE) {
+  if (unseen.length < pageSize) {
     fetchedSeen = true;
     seen = await prisma.video.findMany({
       where: seenWhere,
       orderBy: { createdAt: 'desc' },
-      take: FEED_PAGE_SIZE - unseen.length,
+      take: pageSize - unseen.length,
     });
   }
 
@@ -156,9 +164,9 @@ const getForYouVideos = async (viewer, cursors = {}) => {
 
   const items = await enrichFeedVideos(feedItems, viewer, seenPostIds);
 
-  const nextUnseen = unseen.length === FEED_PAGE_SIZE ? unseen[unseen.length - 1].createdAt : null;
+  const nextUnseen = unseen.length === pageSize ? unseen[unseen.length - 1].createdAt : null;
   const nextSeen = fetchedSeen
-    ? (seen.length === FEED_PAGE_SIZE - unseen.length && seen.length > 0 ? seen[seen.length - 1].createdAt : null)
+    ? (seen.length === pageSize - unseen.length && seen.length > 0 ? seen[seen.length - 1].createdAt : null)
     : seenCursor;
   const roomCursor = roomPool && hasMoreRoomPosts(roomPool, seenPostIds, roomState)
     ? roomState
@@ -280,7 +288,7 @@ const getVideoFeed = async (req, res) => {
           return res.status(400).json({ message: 'A valid feed cursor is required.' });
         }
       }
-      const payload = await getForYouVideos(req.user, cursors);
+      const payload = await getForYouVideos(req.user, cursors, clampFeedPageSize(req.query.limit));
       return res.json(payload);
     }
 
