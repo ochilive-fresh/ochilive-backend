@@ -47,6 +47,8 @@ model Video {
   description   String   @default("")
   mediaUrl      String
   thumbnailUrl  String?
+  optimizedMediaUrl      String?
+  optimizedThumbnailUrl  String?
   views         Int      @default(0)
   likes         Int      @default(0)
   comments      Int      @default(0)
