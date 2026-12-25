@@ -30,13 +30,14 @@ router.post('/sign', authenticate, (req, res) => {
 // payload shape the old multipart endpoint produced.
 router.post('/finalize', authenticate, async (req, res) => {
   try {
-    const { publicId, resourceType } = req.body || {};
+    const { publicId, resourceType, duration, width, height } = req.body || {};
     const type = resourceType === 'video' ? 'video' : 'image';
     if (!isValidPublicId(publicId)) {
       return res.status(400).json({ message: 'Invalid upload reference.' });
     }
     const resource = await getResourceDetails(publicId, type);
     const isVideo = type === 'video';
+    const num = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : null);
     return res.status(201).json({
       message: 'File uploaded.',
       url: resource.secure_url,
@@ -44,9 +45,9 @@ router.post('/finalize', authenticate, async (req, res) => {
       thumbnailUrl: isVideo ? getVideoThumbnailUrl(publicId) : resource.secure_url,
       publicId,
       resourceType: type,
-      duration: resource.duration != null ? Number(resource.duration) : null,
-      width: resource.width || null,
-      height: resource.height || null,
+      duration: num(duration) ?? (resource.duration != null ? Number(resource.duration) : null),
+      width: num(width) ?? resource.width ?? null,
+      height: num(height) ?? resource.height ?? null,
     });
   } catch (error) {
     console.error('Cloudinary finalize failed:', error?.message);

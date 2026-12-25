@@ -2,7 +2,7 @@ const {
   listServingAds, recordAdEvents, createAd, updateAd, setAdStatus, deleteAd, adStats, serializeAd,
 } = require('../services/adStore');
 const prisma = require('../db/prisma');
-const { uploadBuffer } = require('../services/cloudinaryService');
+const { uploadBuffer, getOptimizedMediaUrl } = require('../services/cloudinaryService');
 const { logAdminAction } = require('./adminController');
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -99,9 +99,10 @@ const uploadAdMedia = async (req, res) => {
       resourceType: isVideo ? 'video' : 'image',
       folder: 'ochi-ads',
     });
+    const adResourceType = isVideo ? 'video' : 'image';
     return res.status(201).json({
       message: 'File uploaded.',
-      url: result.secure_url,
+      url: result.public_id ? getOptimizedMediaUrl(result.public_id, adResourceType) : result.secure_url,
       publicId: result.public_id,
       resourceType: isVideo ? 'video' : 'image',
       duration: result.duration || null,

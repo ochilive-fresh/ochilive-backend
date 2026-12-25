@@ -152,9 +152,9 @@ const updateProfilePicture = async (req, res) => {
   try {
     let picture = req.body?.profilePictureUrl;
     if (req.file?.buffer) {
-      const { uploadBuffer } = require('../services/cloudinaryService');
+      const { uploadBuffer, getOptimizedMediaUrl } = require('../services/cloudinaryService');
       const result = await uploadBuffer(req.file.buffer, { resourceType: 'image', folder: 'ochi-live/profile-pictures' });
-      picture = result.secure_url || result.url;
+      picture = result.public_id ? getOptimizedMediaUrl(result.public_id, 'image') : (result.secure_url || result.url);
     }
     if (!picture) return res.status(400).json({ message: 'A profile picture is required.' });
     const updated = await updateById(req.user.id, { profilePictureUrl: picture });

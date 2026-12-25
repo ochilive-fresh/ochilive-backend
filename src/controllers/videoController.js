@@ -308,6 +308,7 @@ const getVideoFeed = async (req, res) => {
             { visibility: 'followers' },
             { visibility: 'private', creatorId: viewerId },
           ],
+          ...deadMediaWhere(),
         },
         orderBy: { createdAt: 'desc' },
         take: 25,

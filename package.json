@@ -12,6 +12,8 @@
     "report:large-videos": "node scripts/report-large-videos.mjs",
     "reencode:videos": "node scripts/reencode-videos.mjs",
     "audit:missing-posters": "node scripts/count-missing-posters.js",
+    "migrate:r2-to-cloudinary": "node scripts/migrate-r2-to-cloudinary.js",
+    "cloudinary:usage": "node scripts/check-cloudinary-usage.js",
     "audit:large-r2-videos": "node scripts/list-large-r2-videos.js"
   },
   "dependencies": {
