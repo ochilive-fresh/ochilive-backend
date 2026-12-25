@@ -51,6 +51,9 @@ const getVideoThumbnailUrl = (publicId) => {
     format: 'jpg',
     transformation: [
       { width: 720, height: 405, crop: 'fill', gravity: 'auto' },
+      // Posters are only loading backdrops — q_auto trims them to a few
+      // tens of KB instead of a full-quality JPEG.
+      { quality: 'auto' },
     ],
   });
 };
@@ -99,6 +102,13 @@ const getUploadCredentials = ({ resourceType, folder } = {}) => {
   const timestamp = Math.floor(Date.now() / 1000);
   const publicId = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
   const params = { folder: targetFolder, public_id: publicId, timestamp: String(timestamp) };
+  if (type === 'video') {
+    // Pre-generate the optimized delivery variant (720p mp4, q_auto:eco) as
+    // an async eager job at upload time, so the stored asset already has a
+    // compressed version and first plays don't wait on a transform.
+    params.eager = JSON.stringify([{ width: 720, crop: 'limit', quality: 'auto:eco', fetch_format: 'mp4' }]);
+    params.eager_async = 'true';
+  }
   const signature = createUploadSignature(params);
   return {
     cloudName,
