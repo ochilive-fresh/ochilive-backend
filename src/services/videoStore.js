@@ -19,6 +19,8 @@ const normalizeVideo = (video = {}) => {
     description: String(video.description || ''),
     mediaUrl: String(video.mediaUrl || ''),
     thumbnailUrl: String(video.thumbnailUrl || video.mediaUrl || ''),
+    optimizedMediaUrl: video.optimizedMediaUrl ? String(video.optimizedMediaUrl) : null,
+    optimizedThumbnailUrl: video.optimizedThumbnailUrl ? String(video.optimizedThumbnailUrl) : null,
     views: Number(video.views || 0),
     likes: Number(video.likes || 0),
     comments: Number(video.comments || 0),
@@ -42,6 +44,7 @@ const VIDEO_FIELDS = [
   'creatorId', 'title', 'creatorName', 'category', 'description', 'mediaUrl',
   'thumbnailUrl', 'views', 'likes', 'comments', 'likedBy', 'commentThread', 'allowComments',
   'type', 'visibility', 'status', 'createdAt',
+  'optimizedMediaUrl', 'optimizedThumbnailUrl',
 ];
 
 const pickVideoFields = (source = {}) => {
