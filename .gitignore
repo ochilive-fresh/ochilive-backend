@@ -13,3 +13,4 @@ build/
 .opencode
 data/
 server.log
+scripts/.*-state.json
