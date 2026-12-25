@@ -20,6 +20,7 @@
  */
 require('dotenv').config();
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { PrismaClient } = require('@prisma/client');
 const cloudinary = require('cloudinary').v2;
@@ -106,16 +107,50 @@ const main = async () => {
       }
 
       // Cloudinary fetches the file server-side — no bytes pass through here.
-      const result = await cloudinary.uploader.upload(mediaUrl, {
-        resource_type: resourceType,
-        folder: 'ochilive/migrated',
-        use_filename: false,
-        unique_filename: true,
-        overwrite: false,
-        // Keep the original codec where possible; delivery URLs below apply
-        // q_auto:eco / f_auto / 720px transformations for mobile data.
-        ...(resourceType === 'video' ? { video_codec: 'auto' } : {}),
-      });
+      let result;
+      try {
+        result = await cloudinary.uploader.upload(mediaUrl, {
+          resource_type: resourceType,
+          folder: 'ochilive/migrated',
+          use_filename: false,
+          unique_filename: true,
+          overwrite: false,
+          // Keep the original codec where possible; delivery URLs below apply
+          // q_auto:eco / f_auto / 720px transformations for mobile data.
+          ...(resourceType === 'video' ? { video_codec: 'auto' } : {}),
+        });
+      } catch (uploadError) {
+        // Large videos exceed Cloudinary's synchronous fetch-processing limit.
+        // Fallback: download locally and use chunked upload, which handles
+        // big files and lets Cloudinary transcode asynchronously.
+        if (!/too large|eager_async/i.test(uploadError?.message || '')) throw uploadError;
+        console.log(`  RETRY ${video.id}: large file, using chunked upload`);
+        const tmpFile = path.join(os.tmpdir(), `ochi-migrate-${video.id}.${resourceType === 'video' ? 'mp4' : 'img'}`);
+        const download = await fetch(mediaUrl);
+        if (!download.ok || !download.body) throw new Error(`download failed: ${download.status}`);
+        fs.writeFileSync(tmpFile, Buffer.from(await download.arrayBuffer()));
+        try {
+          result = await cloudinary.uploader.upload(tmpFile, {
+            resource_type: resourceType,
+            folder: 'ochilive/migrated',
+            use_filename: false,
+            unique_filename: true,
+            overwrite: false,
+            chunk_size: 20 * 1024 * 1024,
+            // No video_codec:'auto' — forcing a codec transcode during upload
+            // is what triggers the "too large to process synchronously"
+            // error on big files. Instead queue the exact delivery
+            // transformation (720p mp4 q_auto:eco) as an async eager job;
+            // the stored original stays untouched and the derived variant is
+            // generated in the background.
+            ...(resourceType === 'video'
+              ? { eager: [{ width: 720, crop: 'limit', quality: 'auto:eco', fetch_format: 'mp4' }], eager_async: true }
+              : {}),
+          });
+        } finally {
+          try { fs.unlinkSync(tmpFile); } catch { /* best effort */ }
+        }
+      }
       if (!result?.public_id) throw new Error('Cloudinary returned no public_id');
 
       const newMediaUrl = getOptimizedMediaUrl(result.public_id, resourceType);
