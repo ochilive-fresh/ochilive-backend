@@ -63,7 +63,9 @@ const createVideo = async (video) => {
 
 const findVideoById = async (id) => {
   if (!id) return null;
-  const video = await prisma.video.findUnique({ where: { id: String(id) } });
+  const video = await prisma.video.findFirst({
+    where: { id: String(id), ...deadMediaWhere() },
+  });
   return video ? normalizeVideo(video) : null;
 };
 
@@ -79,7 +81,7 @@ const deleteVideoById = async (id) => {
 
 const listPublishedVideos = async () => {
   const videos = await prisma.video.findMany({
-    where: { status: 'published' },
+    where: { status: 'published', ...deadMediaWhere() },
     orderBy: { createdAt: 'desc' },
   });
   return videos.map(normalizeVideo);

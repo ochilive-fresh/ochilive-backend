@@ -68,6 +68,12 @@ model Video {
   @@index([createdAt])
 }
 
+model PublicFeedState {
+  id        String   @id @default("main")
+  resetAt   DateTime?
+  updatedAt DateTime @updatedAt
+}
+
 model Conversation {
   id                String   @id @default(cuid())
   conversationId    String   @unique

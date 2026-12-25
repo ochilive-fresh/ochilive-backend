@@ -95,13 +95,23 @@ const FEED_PAGE_SIZE = 50;
 const MIN_FEED_PAGE_SIZE = 5;
 const MAX_FEED_PAGE_SIZE = 50;
 
+const feedCreatedAtFilter = (resetAt, cursor) => {
+  if (!resetAt && !cursor) return {};
+  return {
+    createdAt: {
+      ...(resetAt ? { gte: resetAt } : {}),
+      ...(cursor ? { lt: cursor } : {}),
+    },
+  };
+};
+
 const clampFeedPageSize = (value) => {
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed)) return FEED_PAGE_SIZE;
   return Math.min(MAX_FEED_PAGE_SIZE, Math.max(MIN_FEED_PAGE_SIZE, parsed));
 };
 
-const getForYouVideos = async (viewer, cursors = {}, pageSize = FEED_PAGE_SIZE) => {
+const getForYouVideos = async (viewer, cursors = {}, pageSize = FEED_PAGE_SIZE, resetAt = null) => {
   const seenPostIds = await getSeenPostIds(viewer);
   const seenList = [...seenPostIds];
   const base = visibilityFilter(viewer);
@@ -111,12 +121,12 @@ const getForYouVideos = async (viewer, cursors = {}, pageSize = FEED_PAGE_SIZE) 
   const unseenWhere = {
     ...base,
     ...(seenList.length ? { id: { notIn: seenList } } : {}),
-    ...(unseenCursor ? { createdAt: { lt: unseenCursor } } : {}),
+    ...feedCreatedAtFilter(resetAt, unseenCursor),
   };
   const seenWhere = {
     ...base,
     id: { in: seenList },
-    ...(seenCursor ? { createdAt: { lt: seenCursor } } : {}),
+    ...feedCreatedAtFilter(resetAt, seenCursor),
   };
 
   const unseen = await prisma.video.findMany({
@@ -228,9 +238,12 @@ const getRecentLiveRooms = async () => {
   return mapped;
 };
 
-const getTrendingVideos = async (viewer) => {
+const getTrendingVideos = async (viewer, resetAt = null) => {
   const videos = await prisma.video.findMany({
-    where: visibilityFilter(viewer),
+    where: {
+      ...visibilityFilter(viewer),
+      ...feedCreatedAtFilter(resetAt, null),
+    },
     orderBy: [{ isPinned: 'desc' }, { likes: 'desc' }, { views: 'desc' }, { createdAt: 'desc' }],
     take: 25,
   });
@@ -253,8 +266,14 @@ const getVideoFeed = async (req, res) => {
       return res.json(payload);
     }
 
+    const feedState = await prisma.publicFeedState.findUnique({
+      where: { id: 'main' },
+      select: { resetAt: true },
+    });
+    const resetAt = feedState?.resetAt || null;
+
     if (selectedMode === 'trending') {
-      const payload = await getTrendingVideos(req.user);
+      const payload = await getTrendingVideos(req.user, resetAt);
       return res.json(payload);
     }
 
@@ -288,7 +307,7 @@ const getVideoFeed = async (req, res) => {
           return res.status(400).json({ message: 'A valid feed cursor is required.' });
         }
       }
-      const payload = await getForYouVideos(req.user, cursors, clampFeedPageSize(req.query.limit));
+      const payload = await getForYouVideos(req.user, cursors, clampFeedPageSize(req.query.limit), resetAt);
       return res.json(payload);
     }
 
@@ -308,6 +327,7 @@ const getVideoFeed = async (req, res) => {
             { visibility: 'followers' },
             { visibility: 'private', creatorId: viewerId },
           ],
+          ...feedCreatedAtFilter(resetAt, before),
           ...deadMediaWhere(),
         },
         orderBy: { createdAt: 'desc' },
@@ -326,9 +346,11 @@ const getVideoFeed = async (req, res) => {
 
 const getVideoById = async (req, res) => {
   try {
-    const video = await prisma.video.findUnique({ where: { id: String(req.params.id) } });
+    const video = await prisma.video.findFirst({
+      where: { id: String(req.params.id), status: 'published', ...deadMediaWhere() },
+    });
 
-    if (!video || video.status !== 'published') return res.status(404).json({ message: 'Video not found.' });
+    if (!video) return res.status(404).json({ message: 'Video not found.' });
 
     const viewerId = String(req.user?.id || '');
     const followingIds = Array.isArray(req.user?.followingIds) ? req.user.followingIds.map(String) : [];

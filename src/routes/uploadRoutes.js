@@ -7,14 +7,25 @@ const {
   getOptimizedMediaUrl,
 } = require('../services/cloudinaryService');
 const r2 = require('../services/r2Service');
+const { getMediaProvider } = require('../utils/mediaProvider');
 
 const router = express.Router();
 
 const isValidPublicId = (value) => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9/_-]{0,254}$/.test(value) && !value.includes('..');
 
+// Lets the frontend pick the active upload path. Controlled by the backend
+// MEDIA_PROVIDER setting (default "cloudinary"); the R2 endpoints below stay
+// dormant unless MEDIA_PROVIDER=r2.
+router.get('/provider', (req, res) => {
+  res.json({ provider: getMediaProvider() });
+});
+
 // Issues a short-lived Cloudinary signature so the browser can upload the
 // file directly to Cloudinary instead of proxying bytes through Render.
 router.post('/sign', authenticate, (req, res) => {
+  if (getMediaProvider() !== 'cloudinary') {
+    return res.status(503).json({ message: 'Cloudinary uploads are not enabled.' });
+  }
   try {
     const { resourceType, folder } = req.body || {};
     const credentials = getUploadCredentials({ resourceType, folder });
@@ -29,6 +40,9 @@ router.post('/sign', authenticate, (req, res) => {
 // we fetch authoritative metadata from Cloudinary and return the same
 // payload shape the old multipart endpoint produced.
 router.post('/finalize', authenticate, async (req, res) => {
+  if (getMediaProvider() !== 'cloudinary') {
+    return res.status(503).json({ message: 'Cloudinary uploads are not enabled.' });
+  }
   try {
     const { publicId, resourceType, duration, width, height } = req.body || {};
     const type = resourceType === 'video' ? 'video' : 'image';
@@ -63,6 +77,9 @@ router.post('/finalize', authenticate, async (req, res) => {
 
 router.post('/r2/sign', authenticate, async (req, res) => {
   try {
+    if (getMediaProvider() !== 'r2') {
+      return res.status(503).json({ message: 'R2 uploads are not enabled.' });
+    }
     if (!r2.isConfigured()) {
       return res.status(503).json({ message: 'Storage is not configured.' });
     }
@@ -83,6 +100,9 @@ router.post('/r2/sign', authenticate, async (req, res) => {
 
 router.post('/r2/finalize', authenticate, async (req, res) => {
   try {
+    if (getMediaProvider() !== 'r2') {
+      return res.status(503).json({ message: 'R2 uploads are not enabled.' });
+    }
     if (!r2.isConfigured()) {
       return res.status(503).json({ message: 'Storage is not configured.' });
     }

@@ -106,7 +106,9 @@ const getUploadCredentials = ({ resourceType, folder } = {}) => {
     // Pre-generate the optimized delivery variant (720p mp4, q_auto:eco) as
     // an async eager job at upload time, so the stored asset already has a
     // compressed version and first plays don't wait on a transform.
-    params.eager = JSON.stringify([{ width: 720, crop: 'limit', quality: 'auto:eco', fetch_format: 'mp4' }]);
+    params.eager = getCloudinary().utils.build_eager([
+      { width: 720, crop: 'limit', quality: 'auto:eco', fetch_format: 'mp4' },
+    ]);
     params.eager_async = 'true';
   }
   const signature = createUploadSignature(params);

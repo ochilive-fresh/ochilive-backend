@@ -62,7 +62,12 @@ const getProfile = async (req, res) => {
   const visibility = canSeeFollowersPosts ? ['public', 'followers'] : ['public'];
   if (isOwnProfile) visibility.push('private');
   const statuses = isOwnProfile ? ['published', 'queued'] : ['published'];
-  const statsWhere = { creatorId: user.id, status: { in: statuses }, visibility: { in: visibility } };
+  const statsWhere = {
+    creatorId: user.id,
+    status: { in: statuses },
+    visibility: { in: visibility },
+    ...deadMediaWhere(),
+  };
 
   payload.stats.posts = await prisma.video.count({ where: statsWhere });
   if (isOwnProfile) {
@@ -314,7 +319,7 @@ const getReshares = async (req, res) => {
   });
   const postIds = reshares.map((item) => String(item.postId)).filter(Boolean);
   const posts = postIds.length
-    ? await prisma.video.findMany({ where: { id: { in: postIds }, status: 'published' } })
+    ? await prisma.video.findMany({ where: { id: { in: postIds }, status: 'published', ...deadMediaWhere() } })
     : [];
   const postMap = new Map(posts.map((post) => [String(post.id), post]));
   const visibleReshares = reshares.flatMap((item) => {

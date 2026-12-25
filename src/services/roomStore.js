@@ -30,7 +30,11 @@ const normalize = (post) => ({
 
 const listRoomPosts = async (roomKey, limit = null, { includeHidden = false } = {}) => {
   const posts = await prisma.roomPost.findMany({
-    where: { roomKey: String(roomKey), ...(includeHidden ? {} : { hidden: false }), ...deadMediaWhere() },
+    where: {
+      roomKey: String(roomKey),
+      ...(includeHidden ? {} : { hidden: false }),
+      ...deadMediaWhere({ mediaFields: ['mediaUrl', 'thumbnailUrl'], nullableFields: [] }),
+    },
     orderBy: [{ pinned: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }],
     ...(limit ? { take: limit } : {}),
   });
@@ -56,7 +60,12 @@ const createRoomPost = async (payload) => {
 };
 
 const findRoomPost = async (id) => {
-  const post = await prisma.roomPost.findUnique({ where: { id: String(id) } });
+  const post = await prisma.roomPost.findFirst({
+    where: {
+      id: String(id),
+      ...deadMediaWhere({ mediaFields: ['mediaUrl', 'thumbnailUrl'], nullableFields: [] }),
+    },
+  });
   return post ? normalize(post) : null;
 };
 
@@ -370,7 +379,12 @@ const countRoomPostsSince = async (roomKey, since) => {
   const date = since instanceof Date ? since : new Date(since);
   if (Number.isNaN(date.getTime())) return 0;
   return prisma.roomPost.count({
-    where: { roomKey: String(roomKey), hidden: false, createdAt: { gt: date }, ...deadMediaWhere() },
+    where: {
+      roomKey: String(roomKey),
+      hidden: false,
+      createdAt: { gt: date },
+      ...deadMediaWhere({ mediaFields: ['mediaUrl', 'thumbnailUrl'], nullableFields: [] }),
+    },
   });
 };
 

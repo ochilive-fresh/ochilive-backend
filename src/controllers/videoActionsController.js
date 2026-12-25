@@ -4,6 +4,7 @@ const { toggleSavedVideo, getSavedVideoIds } = require('../services/savedStore')
 const { findVideoById, deleteVideoById, updateLikeState, addCommentToVideo, updateVideoCaption } = require('../services/videoStore');
 const { createNotification } = require('../services/notificationStore');
 const { recordVideoWatch: persistVideoWatch } = require('../services/userStore');
+const { deadMediaWhere } = require('../utils/deadMedia');
 
 const findVideoOr404 = async (id) => {
   const video = await findVideoById(id);
@@ -264,7 +265,7 @@ const getSavedVideos = async (req, res) => {
   try {
     const ids = await getSavedVideoIds(req.user.id);
     const videos = await prisma.video.findMany({
-      where: { id: { in: ids.map(String) }, status: 'published' },
+      where: { id: { in: ids.map(String) }, status: 'published', ...deadMediaWhere() },
     });
     return res.json(videos.map(formatVideo));
   } catch (error) {
