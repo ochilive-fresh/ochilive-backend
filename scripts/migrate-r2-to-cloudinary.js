@@ -27,6 +27,7 @@ const cloudinary = require('cloudinary').v2;
 const {
   getOptimizedMediaUrl,
   getVideoThumbnailUrl,
+  getFeedVideoEagerTransformation,
 } = require('../src/services/cloudinaryService');
 
 const STATE_FILE = path.join(__dirname, '.migrate-r2-to-cloudinary-state.json');
@@ -140,11 +141,11 @@ const main = async () => {
             // No video_codec:'auto' — forcing a codec transcode during upload
             // is what triggers the "too large to process synchronously"
             // error on big files. Instead queue the exact delivery
-            // transformation (720p mp4 q_auto:eco) as an async eager job;
+            // transformation (540p mp4 q_auto:eco, capped at 600 kbps) as an async eager job;
             // the stored original stays untouched and the derived variant is
             // generated in the background.
             ...(resourceType === 'video'
-              ? { eager: [{ width: 720, crop: 'limit', quality: 'auto:eco', fetch_format: 'mp4' }], eager_async: true }
+              ? { eager: [getFeedVideoEagerTransformation()], eager_async: true }
               : {}),
           });
         } finally {

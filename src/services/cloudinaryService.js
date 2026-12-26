@@ -2,6 +2,14 @@ const crypto = require('crypto');
 
 let cloudinary;
 
+const getFeedVideoEagerTransformation = () => ({
+  width: 540,
+  crop: 'limit',
+  quality: 'auto:eco',
+  bit_rate: '600k',
+  fetch_format: 'mp4',
+});
+
 const getCloudinary = () => {
   if (cloudinary) return cloudinary;
 
@@ -24,16 +32,22 @@ const ensureCloudinaryConfig = () => {
 const uploadBuffer = (buffer, { resourceType, folder, publicId } = {}) => new Promise((resolve, reject) => {
   ensureCloudinaryConfig();
   const client = getCloudinary();
+  const type = resourceType || 'auto';
+  const options = {
+    resource_type: type,
+    folder: folder || 'ochi-live/uploads',
+    public_id: publicId,
+    use_filename: false,
+    unique_filename: true,
+    overwrite: false,
+  };
+  if (type === 'video') {
+    options.eager = [getFeedVideoEagerTransformation()];
+    options.eager_async = true;
+  }
 
   const upload = client.uploader.upload_stream(
-    {
-      resource_type: resourceType || 'auto',
-      folder: folder || 'ochi-live/uploads',
-      public_id: publicId,
-      use_filename: false,
-      unique_filename: true,
-      overwrite: false,
-    },
+    options,
     (error, result) => {
       if (error) return reject(error);
       return resolve(result);
@@ -64,11 +78,13 @@ const getOptimizedMediaUrl = (publicId, resourceType = 'image') => {
   return getCloudinary().url(publicId, {
     resource_type: resourceType,
     secure: true,
-    transformation: [
-      { width: isVideo ? 720 : 1080, crop: 'limit' },
-      { quality: isVideo ? 'auto:eco' : 'auto:good' },
-      { fetch_format: isVideo ? 'mp4' : 'auto' },
-    ],
+    transformation: isVideo
+      ? [getFeedVideoEagerTransformation()]
+      : [
+        { width: 1080, crop: 'limit' },
+        { quality: 'auto:good' },
+        { fetch_format: 'auto' },
+      ],
   });
 };
 
@@ -106,9 +122,7 @@ const getUploadCredentials = ({ resourceType, folder } = {}) => {
     // Pre-generate the optimized delivery variant (720p mp4, q_auto:eco) as
     // an async eager job at upload time, so the stored asset already has a
     // compressed version and first plays don't wait on a transform.
-    params.eager = getCloudinary().utils.build_eager([
-      { width: 720, crop: 'limit', quality: 'auto:eco', fetch_format: 'mp4' },
-    ]);
+    params.eager = getCloudinary().utils.build_eager([getFeedVideoEagerTransformation()]);
     params.eager_async = 'true';
   }
   const signature = createUploadSignature(params);
@@ -132,6 +146,7 @@ module.exports = {
   uploadBuffer,
   getVideoThumbnailUrl,
   getOptimizedMediaUrl,
+  getFeedVideoEagerTransformation,
   getUploadCredentials,
   getResourceDetails,
 };
