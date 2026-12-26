@@ -6,7 +6,7 @@ const requireComedian = require('../middleware/comedianGuard');
 const prisma = require('../db/prisma');
 const { createRoom, startRoom, endRoom } = require('../controllers/liveController');
 const { getVideoFeed, getVideoById, uploadVideoPost } = require('../controllers/videoController');
-const { getVideoThumbnailUrl, getOptimizedMediaUrl, uploadBuffer } = require('../services/cloudinaryService');
+const { getOptimizedMediaUrl, uploadBuffer } = require('../services/cloudinaryService');
 const {
   incrementViews,
   recordVideoWatch,
@@ -190,7 +190,7 @@ router.post('/upload-file', authenticate, handleMediaUpload, async (req, res) =>
       resourceType,
       folder: `ochi-live/${resourceType}s/${req.user.id}`,
     });
-    const thumbnailUrl = isVideo ? getVideoThumbnailUrl(result.public_id) : result.secure_url;
+    const thumbnailUrl = result.secure_url;
 
     return res.status(201).json({
       message: 'File uploaded.',

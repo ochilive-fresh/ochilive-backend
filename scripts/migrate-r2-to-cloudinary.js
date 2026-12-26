@@ -26,8 +26,6 @@ const { PrismaClient } = require('@prisma/client');
 const cloudinary = require('cloudinary').v2;
 const {
   getOptimizedMediaUrl,
-  getVideoThumbnailUrl,
-  getFeedVideoEagerTransformation,
 } = require('../src/services/cloudinaryService');
 
 const STATE_FILE = path.join(__dirname, '.migrate-r2-to-cloudinary-state.json');
@@ -116,15 +114,12 @@ const main = async () => {
           use_filename: false,
           unique_filename: true,
           overwrite: false,
-          // Keep the original codec where possible; delivery URLs below apply
-          // q_auto:eco / f_auto / 720px transformations for mobile data.
-          ...(resourceType === 'video' ? { video_codec: 'auto' } : {}),
         });
       } catch (uploadError) {
         // Large videos exceed Cloudinary's synchronous fetch-processing limit.
         // Fallback: download locally and use chunked upload, which handles
         // big files and lets Cloudinary transcode asynchronously.
-        if (!/too large|eager_async/i.test(uploadError?.message || '')) throw uploadError;
+        if (!/too large/i.test(uploadError?.message || '')) throw uploadError;
         console.log(`  RETRY ${video.id}: large file, using chunked upload`);
         const tmpFile = path.join(os.tmpdir(), `ochi-migrate-${video.id}.${resourceType === 'video' ? 'mp4' : 'img'}`);
         const download = await fetch(mediaUrl);
@@ -138,15 +133,6 @@ const main = async () => {
             unique_filename: true,
             overwrite: false,
             chunk_size: 20 * 1024 * 1024,
-            // No video_codec:'auto' — forcing a codec transcode during upload
-            // is what triggers the "too large to process synchronously"
-            // error on big files. Instead queue the exact delivery
-            // transformation (540p mp4 q_auto:eco, capped at 600 kbps) as an async eager job;
-            // the stored original stays untouched and the derived variant is
-            // generated in the background.
-            ...(resourceType === 'video'
-              ? { eager: [getFeedVideoEagerTransformation()], eager_async: true }
-              : {}),
           });
         } finally {
           try { fs.unlinkSync(tmpFile); } catch { /* best effort */ }
@@ -155,9 +141,7 @@ const main = async () => {
       if (!result?.public_id) throw new Error('Cloudinary returned no public_id');
 
       const newMediaUrl = getOptimizedMediaUrl(result.public_id, resourceType);
-      const newThumbUrl = resourceType === 'video'
-        ? getVideoThumbnailUrl(result.public_id)
-        : result.secure_url;
+      const newThumbUrl = result.secure_url;
 
       await prisma.video.update({
         where: { id: video.id },

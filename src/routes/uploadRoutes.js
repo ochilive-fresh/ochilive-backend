@@ -3,7 +3,6 @@ const authenticate = require('../middleware/authGuard');
 const {
   getUploadCredentials,
   getResourceDetails,
-  getVideoThumbnailUrl,
   getOptimizedMediaUrl,
 } = require('../services/cloudinaryService');
 const r2 = require('../services/r2Service');
@@ -50,13 +49,12 @@ router.post('/finalize', authenticate, async (req, res) => {
       return res.status(400).json({ message: 'Invalid upload reference.' });
     }
     const resource = await getResourceDetails(publicId, type);
-    const isVideo = type === 'video';
     const num = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : null);
     return res.status(201).json({
       message: 'File uploaded.',
       url: resource.secure_url,
       mediaUrl: getOptimizedMediaUrl(publicId, type),
-      thumbnailUrl: isVideo ? getVideoThumbnailUrl(publicId) : resource.secure_url,
+      thumbnailUrl: resource.secure_url,
       publicId,
       resourceType: type,
       duration: num(duration) ?? (resource.duration != null ? Number(resource.duration) : null),

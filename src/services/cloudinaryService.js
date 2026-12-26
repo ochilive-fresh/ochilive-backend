@@ -2,14 +2,6 @@ const crypto = require('crypto');
 
 let cloudinary;
 
-const getFeedVideoEagerTransformation = () => ({
-  width: 540,
-  crop: 'limit',
-  quality: 'auto:eco',
-  bit_rate: '600k',
-  fetch_format: 'mp4',
-});
-
 const getCloudinary = () => {
   if (cloudinary) return cloudinary;
 
@@ -32,22 +24,16 @@ const ensureCloudinaryConfig = () => {
 const uploadBuffer = (buffer, { resourceType, folder, publicId } = {}) => new Promise((resolve, reject) => {
   ensureCloudinaryConfig();
   const client = getCloudinary();
-  const type = resourceType || 'auto';
-  const options = {
-    resource_type: type,
-    folder: folder || 'ochi-live/uploads',
-    public_id: publicId,
-    use_filename: false,
-    unique_filename: true,
-    overwrite: false,
-  };
-  if (type === 'video') {
-    options.eager = [getFeedVideoEagerTransformation()];
-    options.eager_async = true;
-  }
 
   const upload = client.uploader.upload_stream(
-    options,
+    {
+      resource_type: resourceType || 'auto',
+      folder: folder || 'ochi-live/uploads',
+      public_id: publicId,
+      use_filename: false,
+      unique_filename: true,
+      overwrite: false,
+    },
     (error, result) => {
       if (error) return reject(error);
       return resolve(result);
@@ -57,34 +43,21 @@ const uploadBuffer = (buffer, { resourceType, folder, publicId } = {}) => new Pr
   upload.end(buffer);
 });
 
-const getVideoThumbnailUrl = (publicId) => {
-  ensureCloudinaryConfig();
-  return getCloudinary().url(publicId, {
-    resource_type: 'video',
-    secure: true,
-    format: 'jpg',
-    transformation: [
-      { width: 720, height: 405, crop: 'fill', gravity: 'auto' },
-      // Posters are only loading backdrops — q_auto trims them to a few
-      // tens of KB instead of a full-quality JPEG.
-      { quality: 'auto' },
-    ],
-  });
-};
-
 const getOptimizedMediaUrl = (publicId, resourceType = 'image') => {
   ensureCloudinaryConfig();
   const isVideo = resourceType === 'video';
+  if (isVideo) {
+    const { cloudName } = parseCloudinaryUrl();
+    return `https://res.cloudinary.com/${cloudName}/video/upload/${publicId}`;
+  }
   return getCloudinary().url(publicId, {
     resource_type: resourceType,
     secure: true,
-    transformation: isVideo
-      ? [getFeedVideoEagerTransformation()]
-      : [
-        { width: 1080, crop: 'limit' },
-        { quality: 'auto:good' },
-        { fetch_format: 'auto' },
-      ],
+    transformation: [
+      { width: 1080, crop: 'limit' },
+      { quality: 'auto:good' },
+      { fetch_format: 'auto' },
+    ],
   });
 };
 
@@ -118,13 +91,6 @@ const getUploadCredentials = ({ resourceType, folder } = {}) => {
   const timestamp = Math.floor(Date.now() / 1000);
   const publicId = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
   const params = { folder: targetFolder, public_id: publicId, timestamp: String(timestamp) };
-  if (type === 'video') {
-    // Pre-generate the optimized delivery variant (720p mp4, q_auto:eco) as
-    // an async eager job at upload time, so the stored asset already has a
-    // compressed version and first plays don't wait on a transform.
-    params.eager = getCloudinary().utils.build_eager([getFeedVideoEagerTransformation()]);
-    params.eager_async = 'true';
-  }
   const signature = createUploadSignature(params);
   return {
     cloudName,
@@ -144,9 +110,7 @@ const getResourceDetails = async (publicId, resourceType = 'image') => {
 
 module.exports = {
   uploadBuffer,
-  getVideoThumbnailUrl,
   getOptimizedMediaUrl,
-  getFeedVideoEagerTransformation,
   getUploadCredentials,
   getResourceDetails,
 };
