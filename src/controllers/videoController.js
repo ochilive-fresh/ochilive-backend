@@ -61,13 +61,7 @@ const enrichFeedVideos = async (videos, viewer, seenPostIds = null) => {
   }
   const safeVideo = { ...video };
   delete safeVideo.likedBy;
-  if (Array.isArray(safeVideo.commentThread)) {
-    safeVideo.commentThread = safeVideo.commentThread.map((comment) => {
-      const safeComment = { ...comment };
-      delete safeComment.userId;
-      return safeComment;
-    });
-  }
+  delete safeVideo.commentThread;
   return {
     ...safeVideo,
     creatorUsername: creator?.username || video.creatorUsername || '',

@@ -7,13 +7,14 @@ let client;
 const env = (name) => String(process.env[name] || '').trim();
 
 const isConfigured = () => Boolean(
-  env('R2_ACCOUNT_ID') && env('R2_ACCESS_KEY_ID') && env('R2_SECRET_ACCESS_KEY') && env('R2_BUCKET'),
+  env('R2_ACCOUNT_ID') && env('R2_ACCESS_KEY_ID') && env('R2_SECRET_ACCESS_KEY')
+  && env('R2_BUCKET') && env('R2_PUBLIC_BASE_URL'),
 );
 
 const getClient = () => {
   if (client) return client;
   if (!isConfigured()) {
-    throw new Error('R2 storage is not configured. Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET.');
+    throw new Error('R2 storage is not configured. Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET and R2_PUBLIC_BASE_URL.');
   }
   client = new S3Client({
     region: 'auto',
@@ -85,6 +86,23 @@ const createPresignedUpload = async ({ userId, kind = 'media', resourceType = 'i
   return { key, uploadUrl, publicUrl: publicUrlFor(key), contentType: mime };
 };
 
+const uploadBuffer = async ({ userId, kind = 'media', resourceType = 'image', contentType, fileName, buffer }) => {
+  assertAllowedUpload({ resourceType, kind, contentType });
+  if (!Buffer.isBuffer(buffer)) {
+    throw new Error('A media buffer is required.');
+  }
+  const key = buildKey({ userId, kind, resourceType, contentType, fileName });
+  const mime = String(contentType || '').split(';')[0].trim().toLowerCase();
+  await getClient().send(new PutObjectCommand({
+    Bucket: bucket(),
+    Key: key,
+    Body: buffer,
+    ContentType: mime,
+    CacheControl: 'public, max-age=31536000, immutable',
+  }));
+  return { key, publicUrl: publicUrlFor(key), contentType: mime };
+};
+
 const headObject = async (key) => {
   const result = await getClient().send(new HeadObjectCommand({ Bucket: bucket(), Key: key }));
   return { size: result.ContentLength || 0, contentType: result.ContentType || '' };
@@ -98,6 +116,7 @@ const isOwnedKey = (key, userId) => {
 module.exports = {
   isConfigured,
   createPresignedUpload,
+  uploadBuffer,
   headObject,
   isOwnedKey,
   publicUrlFor,

@@ -3,7 +3,6 @@ const authenticate = require('../middleware/authGuard');
 const {
   getUploadCredentials,
   getResourceDetails,
-  getOptimizedMediaUrl,
 } = require('../services/cloudinaryService');
 const r2 = require('../services/r2Service');
 const { getMediaProvider } = require('../utils/mediaProvider');
@@ -13,8 +12,8 @@ const router = express.Router();
 const isValidPublicId = (value) => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9/_-]{0,254}$/.test(value) && !value.includes('..');
 
 // Lets the frontend pick the active upload path. Controlled by the backend
-// MEDIA_PROVIDER setting (default "cloudinary"); the R2 endpoints below stay
-// dormant unless MEDIA_PROVIDER=r2.
+// MEDIA_PROVIDER setting (default "r2"); set it to "cloudinary" to use the
+// retained manual-backup upload path.
 router.get('/provider', (req, res) => {
   res.json({ provider: getMediaProvider() });
 });
@@ -53,8 +52,8 @@ router.post('/finalize', authenticate, async (req, res) => {
     return res.status(201).json({
       message: 'File uploaded.',
       url: resource.secure_url,
-      mediaUrl: getOptimizedMediaUrl(publicId, type),
-      thumbnailUrl: resource.secure_url,
+      mediaUrl: resource.secure_url,
+      thumbnailUrl: type === 'image' ? resource.secure_url : null,
       publicId,
       resourceType: type,
       duration: num(duration) ?? (resource.duration != null ? Number(resource.duration) : null),

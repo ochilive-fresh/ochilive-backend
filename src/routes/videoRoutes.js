@@ -6,7 +6,8 @@ const requireComedian = require('../middleware/comedianGuard');
 const prisma = require('../db/prisma');
 const { createRoom, startRoom, endRoom } = require('../controllers/liveController');
 const { getVideoFeed, getVideoById, uploadVideoPost } = require('../controllers/videoController');
-const { getOptimizedMediaUrl, uploadBuffer } = require('../services/cloudinaryService');
+const { uploadBuffer } = require('../services/cloudinaryService');
+const { getMediaProvider } = require('../utils/mediaProvider');
 const {
   incrementViews,
   recordVideoWatch,
@@ -174,6 +175,9 @@ const handleMediaUpload = (req, res, next) => {
 };
 
 router.post('/upload-file', authenticate, handleMediaUpload, async (req, res) => {
+  if (getMediaProvider() === 'r2') {
+    return res.status(410).json({ message: 'Use the signed R2 upload flow for media uploads.' });
+  }
   const fileMeta = req.file ? {
     name: req.file.originalname,
     mimetype: req.file.mimetype,
@@ -190,13 +194,11 @@ router.post('/upload-file', authenticate, handleMediaUpload, async (req, res) =>
       resourceType,
       folder: `ochi-live/${resourceType}s/${req.user.id}`,
     });
-    const thumbnailUrl = result.secure_url;
-
     return res.status(201).json({
       message: 'File uploaded.',
       url: result.secure_url,
-      mediaUrl: getOptimizedMediaUrl(result.public_id, resourceType),
-      thumbnailUrl,
+      mediaUrl: result.secure_url,
+      thumbnailUrl: resourceType === 'image' ? result.secure_url : null,
       publicId: result.public_id,
       resourceType,
       duration: result.duration || null,

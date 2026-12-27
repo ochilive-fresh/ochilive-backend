@@ -5,6 +5,8 @@ const { createNotification } = require('../services/notificationStore');
 const { getComedianAccess } = require('../config/comedianLevels');
 const { summarizeRatings, upsertRating } = require('../services/ratingStore');
 const { deadMediaWhere } = require('../utils/deadMedia');
+const { getMediaProvider } = require('../utils/mediaProvider');
+const r2 = require('../services/r2Service');
 
 const getWelcomeStatus = async (req, res) => {
   const user = await findById(req.user.id);
@@ -157,9 +159,20 @@ const updateProfilePicture = async (req, res) => {
   try {
     let picture = req.body?.profilePictureUrl;
     if (req.file?.buffer) {
-      const { uploadBuffer, getOptimizedMediaUrl } = require('../services/cloudinaryService');
-      const result = await uploadBuffer(req.file.buffer, { resourceType: 'image', folder: 'ochi-live/profile-pictures' });
-      picture = result.public_id ? getOptimizedMediaUrl(result.public_id, 'image') : (result.secure_url || result.url);
+      if (getMediaProvider() === 'r2') {
+        const result = await r2.uploadBuffer({
+          userId: req.user.id,
+          resourceType: 'image',
+          contentType: req.file.mimetype,
+          fileName: req.file.originalname,
+          buffer: req.file.buffer,
+        });
+        picture = result.publicUrl;
+      } else {
+        const { uploadBuffer } = require('../services/cloudinaryService');
+        const result = await uploadBuffer(req.file.buffer, { resourceType: 'image', folder: 'ochi-live/profile-pictures' });
+        picture = result.secure_url || result.url;
+      }
     }
     if (!picture) return res.status(400).json({ message: 'A profile picture is required.' });
     const updated = await updateById(req.user.id, { profilePictureUrl: picture });

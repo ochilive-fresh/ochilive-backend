@@ -1,8 +1,8 @@
-// Cloudinary is the default provider. R2 remains available as an explicit
-// manual backup through MEDIA_PROVIDER=r2.
+// R2 is the default provider. Cloudinary remains available as a manual backup
+// through MEDIA_PROVIDER=cloudinary.
 const getMediaProvider = () =>
-  String(process.env.MEDIA_PROVIDER || 'cloudinary').trim().toLowerCase() === 'r2'
-    ? 'r2'
-    : 'cloudinary';
+  String(process.env.MEDIA_PROVIDER || 'r2').trim().toLowerCase() === 'cloudinary'
+    ? 'cloudinary'
+    : 'r2';
 
 module.exports = { getMediaProvider };
