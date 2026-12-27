@@ -214,10 +214,15 @@ const mergeRoomPosts = ({ items, pool, seenIds, roomState = {}, excludeIds = new
   );
 
   const merged = [];
+  // Sparse pages (fewer regular posts than one mix gap) would otherwise
+  // strand every room post behind the gap counter, leaving feeds that only
+  // have a handful of media posts looking empty. On those pages each regular
+  // post is followed by a room post until the per-page cap is reached.
+  const sparsePage = items.length > 0 && items.length < ROOM_MIX_MIN;
   for (const item of items) {
     merged.push(item);
     since += 1;
-    if (since >= gap) {
+    if (since >= (sparsePage ? 1 : gap)) {
       const pick = nextRoomPost();
       if (pick) {
         merged.push(pick.post);

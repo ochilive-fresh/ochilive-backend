@@ -20,8 +20,10 @@ const DEAD_CLOUDINARY_HOST = 'res.cloudinary.com/fjxuel3e';
 const hideDeadCloudinaryMedia = () =>
   String(process.env.HIDE_DEAD_CLOUDINARY_MEDIA || 'true').trim().toLowerCase() !== 'false';
 
+// R2 is the active media provider, so R2-hosted posts must stay visible by
+// default. Set HIDE_R2_POSTS=true only to hide legacy R2 media deliberately.
 const hideR2Posts = () =>
-  String(process.env.HIDE_R2_POSTS || 'true').trim().toLowerCase() !== 'false';
+  String(process.env.HIDE_R2_POSTS || 'false').trim().toLowerCase() === 'true';
 
 const getPostsBeforeCutoff = () => {
   const value = String(process.env.HIDE_POSTS_BEFORE || '').trim();
