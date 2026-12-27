@@ -292,11 +292,11 @@ exports.submitClaim = async (req, res) => {
 // Admin endpoints (mounted under /admin which already applies adminGuard)
 // ---------------------------------------------------------------------------
 
-const { findRoomPost } = require('../services/roomStore');
+const { findRoomPostRaw } = require('../services/roomStore');
 
 const winnerInfo = async (claim) => {
   const winner = await prisma.contestWinner.findUnique({ where: { id: claim.winnerId } }).catch(() => null);
-  const post = winner?.postId ? await findRoomPost(winner.postId).catch(() => null) : null;
+  const post = winner?.postId ? await findRoomPostRaw(winner.postId).catch(() => null) : null;
   return {
     winnerId: claim.winnerId,
     room: winner?.room || '',

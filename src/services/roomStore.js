@@ -1,5 +1,13 @@
 const prisma = require('../db/prisma');
-const { deadMediaWhere } = require('../utils/deadMedia');
+const { deadMediaWhere, isHiddenByPostsBefore, publicPostWhere } = require('../utils/deadMedia');
+
+const ROOM_POST_VISIBILITY_OPTIONS = {
+  mediaFields: ['mediaUrl', 'thumbnailUrl'],
+  nullableFields: [],
+  mediaTypeField: 'mediaType',
+};
+
+const publicRoomPostWhere = () => publicPostWhere(ROOM_POST_VISIBILITY_OPTIONS);
 
 const ads = [
   { id: 'ochi-ad-1', advertiserName: 'Bazaart', headline: 'Create better moments', description: 'Discover tools made for creators.', logoText: 'B', logoUrl: '', ctaLabel: 'Explore', targetUrl: 'https://www.bazaart.com/', mediaType: 'image' },
@@ -33,7 +41,7 @@ const listRoomPosts = async (roomKey, limit = null, { includeHidden = false } = 
     where: {
       roomKey: String(roomKey),
       ...(includeHidden ? {} : { hidden: false }),
-      ...deadMediaWhere({ mediaFields: ['mediaUrl', 'thumbnailUrl'], nullableFields: [] }),
+      ...publicRoomPostWhere(),
     },
     orderBy: [{ pinned: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }],
     ...(limit ? { take: limit } : {}),
@@ -67,6 +75,26 @@ const findRoomPost = async (id) => {
     },
   });
   return post ? normalize(post) : null;
+};
+
+const findPublicRoomPost = async (id) => {
+  if (!id) return null;
+  const post = await prisma.roomPost.findFirst({
+    where: {
+      id: String(id),
+      ...publicRoomPostWhere(),
+    },
+  });
+  return post ? normalize(post) : null;
+};
+
+const isRoomPostHiddenByCutoff = async (id) => {
+  if (!id) return false;
+  const post = await prisma.roomPost.findUnique({
+    where: { id: String(id) },
+    select: { createdAt: true, mediaUrl: true, thumbnailUrl: true, mediaType: true },
+  });
+  return post ? isHiddenByPostsBefore(post, ROOM_POST_VISIBILITY_OPTIONS) : false;
 };
 
 const toggleRoomLike = async (id, userId) => {
@@ -383,13 +411,13 @@ const countRoomPostsSince = async (roomKey, since) => {
       roomKey: String(roomKey),
       hidden: false,
       createdAt: { gt: date },
-      ...deadMediaWhere({ mediaFields: ['mediaUrl', 'thumbnailUrl'], nullableFields: [] }),
+      ...publicRoomPostWhere(),
     },
   });
 };
 
 module.exports = {
-  listRoomPosts, createRoomPost, findRoomPost, toggleRoomLike, addRoomComment, getTopRoomPosts, getRoomAds, getFeedVideoAd, clearRoomStore,
+  listRoomPosts, createRoomPost, findRoomPost, findPublicRoomPost, findRoomPostRaw, isRoomPostHiddenByCutoff, toggleRoomLike, addRoomComment, getTopRoomPosts, getRoomAds, getFeedVideoAd, clearRoomStore,
   listRoomDefinitions, getRoomDefinition, isRoomAllowed, setRoomActive,
   listAdminRoomSummaries, listAdminRoomPosts, adjustRoomPostLikes, setRoomPostHidden, setRoomPostPinned, deleteRoomPost,
   updateRoomPostText,

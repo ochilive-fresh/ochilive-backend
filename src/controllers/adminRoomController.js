@@ -1,6 +1,6 @@
 const {
   listAdminRoomSummaries, listAdminRoomPosts, getRoomDefinition, setRoomActive,
-  adjustRoomPostLikes, setRoomPostHidden, setRoomPostPinned, deleteRoomPost, findRoomPost,
+  adjustRoomPostLikes, setRoomPostHidden, setRoomPostPinned, deleteRoomPost, findRoomPostRaw,
   findWinningContestForPost, markContestWinnerPostDeleted, setContestWinnerDisqualified,
 } = require('../services/roomStore');
 const { logAdminAction } = require('./adminController');
@@ -134,7 +134,7 @@ exports.setCommunityPostHidden = async (req, res) => {
     const postId = String(req.params.postId || '').trim();
     const hidden = Boolean(req.body?.hidden);
     const { disqualify, reason } = parseDisqualify(req.body);
-    const existing = await findRoomPost(postId);
+    const existing = await findRoomPostRaw(postId);
     if (!existing) return res.status(404).json({ message: 'Post not found.' });
     const winningWin = await findWinningContestForPost(postId);
     if (disqualify && winningWin && !winningWin.disqualified && reason.length < 3) {
@@ -175,7 +175,7 @@ exports.setCommunityPostPinned = async (req, res) => {
   try {
     const postId = String(req.params.postId || '').trim();
     const pinned = Boolean(req.body?.pinned);
-    const existing = await findRoomPost(postId);
+    const existing = await findRoomPostRaw(postId);
     if (!existing) return res.status(404).json({ message: 'Post not found.' });
     const post = await setRoomPostPinned(postId, pinned);
     await logAdminAction(req, {
@@ -194,7 +194,7 @@ exports.deleteCommunityPost = async (req, res) => {
   try {
     const postId = String(req.params.postId || '').trim();
     const { disqualify, reason } = parseDisqualify(req.body);
-    const existing = await findRoomPost(postId);
+    const existing = await findRoomPostRaw(postId);
     if (!existing) return res.status(404).json({ message: 'Post not found.' });
     const winningWin = await findWinningContestForPost(postId);
     if (disqualify && winningWin && !winningWin.disqualified && reason.length < 3) {

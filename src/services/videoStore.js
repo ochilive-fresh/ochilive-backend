@@ -1,5 +1,5 @@
 const prisma = require('../db/prisma');
-const { deadMediaWhere } = require('../utils/deadMedia');
+const { publicPostWhere } = require('../utils/deadMedia');
 
 const makeId = () => `video_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -64,7 +64,7 @@ const createVideo = async (video) => {
 const findVideoById = async (id) => {
   if (!id) return null;
   const video = await prisma.video.findFirst({
-    where: { id: String(id), ...deadMediaWhere() },
+    where: { id: String(id), ...publicPostWhere() },
   });
   return video ? normalizeVideo(video) : null;
 };
@@ -81,7 +81,7 @@ const deleteVideoById = async (id) => {
 
 const listPublishedVideos = async () => {
   const videos = await prisma.video.findMany({
-    where: { status: 'published', ...deadMediaWhere() },
+    where: { status: 'published', ...publicPostWhere() },
     orderBy: { createdAt: 'desc' },
   });
   return videos.map(normalizeVideo);
@@ -89,14 +89,18 @@ const listPublishedVideos = async () => {
 
 const listVideosByCreator = async (creatorId) => {
   const videos = await prisma.video.findMany({
-    where: { creatorId: String(creatorId), status: { in: ['published', 'queued'] }, ...deadMediaWhere() },
+    where: { creatorId: String(creatorId), status: { in: ['published', 'queued'] }, ...publicPostWhere() },
     orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
   });
   return videos.map(normalizeVideo);
 };
 
 const countVideosByCreator = async (creatorId) => prisma.video.count({
-  where: { creatorId: String(creatorId), status: { in: ['published', 'queued'] } },
+  where: {
+    creatorId: String(creatorId),
+    status: { in: ['published', 'queued'] },
+    ...publicPostWhere(),
+  },
 });
 
 const updateLikeState = async (videoId, userId) => {
@@ -104,12 +108,12 @@ const updateLikeState = async (videoId, userId) => {
   if (!video) return null;
 
   const alreadyLiked = (video.likedBy || []).map(String).includes(String(userId));
-  const likedBy = alreadyLiked
-    ? video.likedBy.filter((value) => String(value) !== String(userId))
-    : [...(video.likedBy || []), String(userId)];
   const updated = await prisma.video.update({
     where: { id: String(videoId) },
-    data: { likedBy, likes: Math.max(0, Number(video.likes || 0) + (alreadyLiked ? -1 : 1)) },
+    data: {
+      likedBy: alreadyLiked ? video.likedBy.filter((value) => String(value) !== String(userId)) : [...(video.likedBy || []), String(userId)],
+      likes: Math.max(0, Number(video.likes || 0) + (alreadyLiked ? -1 : 1)),
+    },
   });
   return { ...normalizeVideo(updated), liked: !alreadyLiked };
 };

@@ -281,7 +281,7 @@ const findOrCreateAsset = (groups, sourceUrl, resourceType, options = {}) => {
   return groups.get(key);
 };
 
-const addJsonReferences = (groups, table, recordId, field, value, prefix = []) => {
+const addJsonReferences = (groups, table, recordId, field, value, row, prefix = []) => {
   if (typeof value === 'string' && isCloudinaryUrl(value)) {
     const resourceType = mediaKindFor(value, row);
     const plainUrl = plainCloudinaryUrl(value);
@@ -297,9 +297,9 @@ const addJsonReferences = (groups, table, recordId, field, value, prefix = []) =
     return;
   }
   if (Array.isArray(value)) {
-    value.forEach((entry, index) => addJsonReferences(groups, table, recordId, field, entry, [...prefix, String(index)]));
+    value.forEach((entry, index) => addJsonReferences(groups, table, recordId, field, entry, row, [...prefix, String(index)]));
   } else if (value && typeof value === 'object') {
-    Object.entries(value).forEach(([key, entry]) => addJsonReferences(groups, table, recordId, field, entry, [...prefix, key]));
+    Object.entries(value).forEach(([key, entry]) => addJsonReferences(groups, table, recordId, field, entry, row, [...prefix, key]));
   }
 };
 
@@ -374,7 +374,7 @@ export function collectCloudinaryAssets(rowsByTable) {
       }
 
       for (const field of spec.jsonColumns) {
-        addJsonReferences(groups, spec.table, recordId, field, row[field]);
+        addJsonReferences(groups, spec.table, recordId, field, row[field], row);
       }
     }
   }
@@ -414,30 +414,6 @@ export function indexStoredMediaReferences(rowsByTable) {
     }
   }
   return index;
-}
-
-export function missingVideoThumbnailReferences(rowsByTable, mediaUrl) {
-  const target = canonicalUrl(mediaUrl);
-  const references = [];
-  for (const spec of MEDIA_TABLES) {
-    for (const row of rowsByTable[spec.table] || []) {
-      const recordId = String(row[spec.primaryKey]);
-      for (const [mediaField, thumbnailField] of spec.pairs) {
-        const source = row[mediaField];
-        const mediaType = String(row.mediaType || row.postMediaType || row.type || '').toLowerCase();
-        const isVideo = mediaType === 'video' || /\.(?:mp4|mov|webm|m4v|3gp)(?:$|[?#])/i.test(String(source || ''));
-        if (!isVideo || canonicalUrl(source) !== target || row[thumbnailField]) continue;
-        references.push({
-          table: spec.table,
-          recordId,
-          field: thumbnailField,
-          oldUrl: row[thumbnailField] ?? null,
-          role: 'thumbnail',
-        });
-      }
-    }
-  }
-  return references;
 }
 
 export async function retry(operation, attempts = 3) {

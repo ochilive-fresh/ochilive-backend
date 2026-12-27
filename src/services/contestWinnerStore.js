@@ -1,6 +1,7 @@
 const prisma = require('../db/prisma');
 const { createNotification } = require('./notificationStore');
-const { findRoomPost } = require('./roomStore');
+const { findPublicRoomPost, isRoomPostHiddenByCutoff } = require('./roomStore');
+const { publicPostWhere } = require('../utils/deadMedia');
 
 const ROOM_KEYS = ['dark-humor', 'jokes'];
 const ROOM_LABELS = { 'dark-humor': 'Dark Humor', jokes: 'Jokes' };
@@ -61,7 +62,15 @@ const runContestWinnerJob = async (now = new Date()) => {
 
   for (const room of ROOM_KEYS) {
     const posts = await prisma.roomPost.findMany({
-      where: { roomKey: room, hidden: false },
+      where: {
+        roomKey: room,
+        hidden: false,
+        ...publicPostWhere({
+          mediaFields: ['mediaUrl', 'thumbnailUrl'],
+          nullableFields: [],
+          mediaTypeField: 'mediaType',
+        }),
+      },
       orderBy: { createdAt: 'asc' },
     });
 
@@ -138,7 +147,7 @@ const runContestWinnerJob = async (now = new Date()) => {
   return results;
 };
 
-const serializeWinner = (winner, post, userExists) => ({
+const serializeWinner = (winner, post, userExists, postHidden = false) => ({
   id: winner.id,
   room: winner.room,
   weekStart: winner.weekStart.toISOString(),
@@ -151,7 +160,9 @@ const serializeWinner = (winner, post, userExists) => ({
   userUsername: winner.userUsername,
   userAvatar: winner.userAvatar,
   userDeleted: !userExists,
-  postDeleted: !post,
+  postDeleted: !post && !postHidden,
+  postHidden,
+  postText: postHidden ? '' : (winner.postText || ''),
   post: post ? {
     id: post.id,
     text: post.text || '',
@@ -172,10 +183,13 @@ const getRoomWinners = async (roomKey, limit = 10) => {
   });
   return Promise.all(winners.map(async (winner) => {
     const [post, user] = await Promise.all([
-      winner.postId ? findRoomPost(winner.postId).catch(() => null) : null,
+      winner.postId ? findPublicRoomPost(winner.postId).catch(() => null) : null,
       winner.userId ? prisma.user.findUnique({ where: { id: winner.userId }, select: { id: true } }).catch(() => null) : null,
     ]);
-    return serializeWinner(winner, post, Boolean(user));
+    const postHidden = !post && winner.postId
+      ? await isRoomPostHiddenByCutoff(winner.postId).catch(() => false)
+      : false;
+    return serializeWinner(winner, post, Boolean(user), postHidden);
   }));
 };
 

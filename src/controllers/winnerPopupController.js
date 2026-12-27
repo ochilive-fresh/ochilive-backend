@@ -1,13 +1,13 @@
 const prisma = require('../db/prisma');
 const { findById } = require('../services/userStore');
-const { findRoomPost } = require('../services/roomStore');
+const { findPublicRoomPost, isRoomPostHiddenByCutoff } = require('../services/roomStore');
 const { CLAIM_WINDOW_DAYS, EXCLUDED_USERNAMES, isClaimEligibleUser } = require('../config/prizeClaims');
 
 const MAX_RESUBMISSIONS = 1;
 
 const roomLabel = (room) => (room === 'jokes' ? 'Jokes' : 'Dark Humor');
 
-const serialize = (w, post, claim, prizeClaimAllowed) => ({
+const serialize = (w, post, claim, prizeClaimAllowed, postHidden = false) => ({
   id: w.id,
   room: w.room,
   roomLabel: roomLabel(w.room),
@@ -16,13 +16,14 @@ const serialize = (w, post, claim, prizeClaimAllowed) => ({
   prizeAmount: Number(w.prizeAmount || 0),
   prizeCurrency: w.prizeCurrency || 'USD',
   postId: w.postId || '',
-  postDeleted: !post,
+  postDeleted: !post && !postHidden,
+  postHidden,
   postDeletedBy: w.postDeletedBy || '',
   disqualified: Boolean(w.disqualified),
   disqualifiedReason: w.disqualifiedReason || '',
-  postText: w.postText || '',
-  postMediaUrl: w.postMediaUrl || '',
-  postThumbnailUrl: w.postThumbnailUrl || '',
+  postText: postHidden ? '' : (w.postText || ''),
+  postMediaUrl: postHidden ? '' : (w.postMediaUrl || ''),
+  postThumbnailUrl: postHidden ? '' : (w.postThumbnailUrl || ''),
   postMediaType: w.postMediaType || 'text',
   likesCount: w.likesCount || 0,
   claim: claim ? { status: claim.status, resubmissionCount: Number(claim.resubmissionCount || 0) } : null,
@@ -63,8 +64,11 @@ const getMyWins = async (req, res) => {
     const claimByWinner = new Map(claims.map((c) => [c.winnerId, c]));
 
     const wins = await Promise.all(winners.map(async (w) => {
-      const post = w.postId ? await findRoomPost(w.postId).catch(() => null) : null;
-      return serialize(w, post, claimByWinner.get(w.id) || null, prizeClaimAllowed);
+      const post = w.postId ? await findPublicRoomPost(w.postId).catch(() => null) : null;
+      const postHidden = !post && w.postId
+        ? await isRoomPostHiddenByCutoff(w.postId).catch(() => false)
+        : false;
+      return serialize(w, post, claimByWinner.get(w.id) || null, prizeClaimAllowed, postHidden);
     }));
 
     return res.json({ wins });

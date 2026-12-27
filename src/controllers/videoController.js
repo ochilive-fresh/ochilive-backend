@@ -2,7 +2,7 @@ const prisma = require('../db/prisma');
 const { createVideo } = require('../services/videoStore');
 const { findById } = require('../services/userStore');
 const { getRoomFeedPool, mergeRoomPosts, hasMoreRoomPosts, normalizeRoomState } = require('../services/roomFeedStore');
-const { deadMediaWhere } = require('../utils/deadMedia');
+const { publicPostWhere } = require('../utils/deadMedia');
 
 const toFeedPayload = (video) => ({
   ...video,
@@ -82,7 +82,7 @@ const visibilityFilter = (viewer) => {
   const or = [{ visibility: 'public' }];
   if (followingIds.length) or.push({ visibility: 'followers', creatorId: { in: followingIds } });
   if (viewerId) or.push({ visibility: 'private', creatorId: viewerId });
-  return { status: 'published', OR: or, ...deadMediaWhere() };
+  return { status: 'published', OR: or, ...publicPostWhere() };
 };
 
 const FEED_PAGE_SIZE = 50;
@@ -190,7 +190,7 @@ const getFollowingVideos = async (userId) => {
   if (!userId) return [];
 
   const videos = await prisma.video.findMany({
-    where: { status: 'published', creatorId: String(userId), ...deadMediaWhere() },
+    where: { status: 'published', creatorId: String(userId), ...publicPostWhere() },
     orderBy: { createdAt: 'desc' },
     take: 25,
   });
@@ -322,7 +322,7 @@ const getVideoFeed = async (req, res) => {
             { visibility: 'private', creatorId: viewerId },
           ],
           ...feedCreatedAtFilter(resetAt, before),
-          ...deadMediaWhere(),
+          ...publicPostWhere(),
         },
         orderBy: { createdAt: 'desc' },
         take: 25,
@@ -341,7 +341,7 @@ const getVideoFeed = async (req, res) => {
 const getVideoById = async (req, res) => {
   try {
     const video = await prisma.video.findFirst({
-      where: { id: String(req.params.id), status: 'published', ...deadMediaWhere() },
+      where: { id: String(req.params.id), status: 'published', ...publicPostWhere() },
     });
 
     if (!video) return res.status(404).json({ message: 'Video not found.' });

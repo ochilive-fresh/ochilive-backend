@@ -1,4 +1,4 @@
-const { listRoomPosts, createRoomPost, toggleRoomLike, addRoomComment, getRoomAds, getFeedVideoAd, findRoomPost, getTopRoomPosts, listRoomDefinitions, getRoomDefinition, isRoomAllowed, deleteRoomPost, findWinningContestForPost, markContestWinnerPostDeleted, countRoomPostsSince, updateRoomPostText } = require('../services/roomStore');
+const { listRoomPosts, createRoomPost, toggleRoomLike, addRoomComment, getRoomAds, getFeedVideoAd, findPublicRoomPost, getTopRoomPosts, listRoomDefinitions, getRoomDefinition, isRoomAllowed, deleteRoomPost, findWinningContestForPost, markContestWinnerPostDeleted, countRoomPostsSince, updateRoomPostText } = require('../services/roomStore');
 const { listServingAds } = require('../services/adStore');
 const { getRoomContestData } = require('../services/roomContestStore');
 const { getRoomWinners, getLatestRoomWinner, runContestWinnerJob, getWeekStart } = require('../services/contestWinnerStore');
@@ -140,7 +140,7 @@ const createPost = async (req, res) => {
 };
 
 const likePost = async (req, res) => {
-  const existing = await findRoomPost(req.params.postId);
+  const existing = await findPublicRoomPost(req.params.postId);
   if (!existing || existing.hidden) return res.status(404).json({ message: 'Post not found.' });
   const post = await toggleRoomLike(req.params.postId, req.user.id);
   if (!post) return res.status(404).json({ message: 'Post not found.' });
@@ -150,7 +150,7 @@ const likePost = async (req, res) => {
 const commentPost = async (req, res) => {
   const text = String(req.body.text || '').trim();
   if (!text) return res.status(400).json({ message: 'Enter a comment.' });
-  const existing = await findRoomPost(req.params.postId);
+  const existing = await findPublicRoomPost(req.params.postId);
   if (!existing || existing.hidden) return res.status(404).json({ message: 'Post not found.' });
   const post = await addRoomComment(req.params.postId, {
     creatorId: req.user.id, creatorName: req.user.name,
@@ -165,7 +165,7 @@ const commentPost = async (req, res) => {
 // likes, comments, media, createdAt and contest standing are never touched.
 // Any ContestWinner row for the post blocks editing entirely.
 const updateOwnRoomPost = async (req, res) => {
-  const post = await findRoomPost(req.params.postId);
+  const post = await findPublicRoomPost(req.params.postId);
   if (!post) return res.status(404).json({ message: 'Post not found.' });
   if (String(post.creatorId) !== String(req.user.id)) {
     return res.status(403).json({ message: 'You can only edit your own posts.' });
@@ -190,7 +190,7 @@ const updateOwnRoomPost = async (req, res) => {
 // with { confirmWinning: true } to proceed. The win itself is never removed —
 // only stamped postDeletedAt/postDeletedBy='owner'.
 const deleteOwnRoomPost = async (req, res) => {
-  const post = await findRoomPost(req.params.postId);
+  const post = await findPublicRoomPost(req.params.postId);
   if (!post) return res.status(404).json({ message: 'Post not found.' });
   if (String(post.creatorId) !== String(req.user.id)) {
     return res.status(403).json({ message: 'You can only delete your own posts.' });

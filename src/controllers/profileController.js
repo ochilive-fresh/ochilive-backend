@@ -4,7 +4,7 @@ const { getUsernameValidation, normalizeUsername } = require('../utils/usernameP
 const { createNotification } = require('../services/notificationStore');
 const { getComedianAccess } = require('../config/comedianLevels');
 const { summarizeRatings, upsertRating } = require('../services/ratingStore');
-const { deadMediaWhere } = require('../utils/deadMedia');
+const { publicPostWhere } = require('../utils/deadMedia');
 const { getMediaProvider } = require('../utils/mediaProvider');
 const r2 = require('../services/r2Service');
 
@@ -68,7 +68,7 @@ const getProfile = async (req, res) => {
     creatorId: user.id,
     status: { in: statuses },
     visibility: { in: visibility },
-    ...deadMediaWhere(),
+    ...publicPostWhere(),
   };
 
   payload.stats.posts = await prisma.video.count({ where: statsWhere });
@@ -309,7 +309,7 @@ const getPosts = async (req, res) => {
   if (viewerId === String(user.id)) visibility.push('private');
   const statuses = viewerId === String(user.id) ? ['published', 'queued'] : ['published'];
   const posts = await prisma.video.findMany({
-    where: { creatorId: user.id, status: { in: statuses }, visibility: { in: visibility }, ...deadMediaWhere() },
+    where: { creatorId: user.id, status: { in: statuses }, visibility: { in: visibility }, ...publicPostWhere() },
     orderBy: { createdAt: 'desc' },
   });
   return res.json(posts.map((post) => ({
@@ -332,7 +332,7 @@ const getReshares = async (req, res) => {
   });
   const postIds = reshares.map((item) => String(item.postId)).filter(Boolean);
   const posts = postIds.length
-    ? await prisma.video.findMany({ where: { id: { in: postIds }, status: 'published', ...deadMediaWhere() } })
+    ? await prisma.video.findMany({ where: { id: { in: postIds }, status: 'published', ...publicPostWhere() } })
     : [];
   const postMap = new Map(posts.map((post) => [String(post.id), post]));
   const visibleReshares = reshares.flatMap((item) => {
