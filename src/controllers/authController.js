@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { createToken, sanitizeUser, isValidEmail, isStrongPassword } = require('../utils/auth');
+const { createToken, sanitizeUser, isValidEmail, isValidPassword, getPasswordError } = require('../utils/auth');
 const { findByEmail, findUsersByEmail, countUsersByEmail, findByUsername, createUser, usernameExists, storePasswordReset, getPasswordReset, deletePasswordReset, updateById } = require('../services/userStore');
 const { sendOtpEmail, sendPasswordResetEmail } = require('../services/emailService');
 const { getUsernameValidation, normalizeUsername } = require('../utils/usernamePolicy');
@@ -107,8 +107,8 @@ exports.registerUser = async (req, res) => {
     return res.status(409).json({ message: 'That username is already taken.' });
   }
 
-  if (!isStrongPassword(password)) {
-    return res.status(400).json({ message: 'Password must be at least 8 characters and include uppercase, lowercase, and a number.' });
+  if (!isValidPassword(password)) {
+    return res.status(400).json({ message: getPasswordError(password) });
   }
 
   if (normalizedEmail) {
@@ -262,8 +262,11 @@ exports.resetPassword = async (req, res) => {
   const normalizedUsername = normalizeUsername(req.body?.username);
   const code = String(req.body?.code || '').trim();
   const password = String(req.body?.password || '').trim();
-  if (!isValidEmail(normalizedEmail) || !getUsernameValidation(normalizedUsername).valid || !/^\d{6}$/.test(code) || !isStrongPassword(password)) {
-    return res.status(400).json({ message: 'Enter a valid email, six-digit code, and strong new password.' });
+  if (!isValidEmail(normalizedEmail) || !getUsernameValidation(normalizedUsername).valid || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ message: 'Enter a valid email, six-digit code, and new password.' });
+  }
+  if (!isValidPassword(password)) {
+    return res.status(400).json({ message: getPasswordError(password) });
   }
 
   const resetKey = `${normalizedEmail}:${normalizedUsername}`;
