@@ -44,6 +44,23 @@ const isBadThumb = (post) => {
   return VIDEO_URL_RE.test(thumb);
 };
 
+// Client-side fallback thumbnails are flat ~3KB JPEGs; real extracted frames
+// are 15KB+. Anything under PLACEHOLDER_MAX_BYTES is a generated placeholder,
+// not an actual video frame.
+const PLACEHOLDER_MAX_BYTES = 10 * 1024;
+
+const isPlaceholderThumb = async (post) => {
+  const thumb = String(post.thumbnailUrl || '').trim();
+  if (!thumb || isBadThumb(post)) return false;
+  try {
+    const res = await fetch(thumb, { method: 'HEAD' });
+    const len = Number(res.headers.get('content-length') || 0);
+    return len > 0 && len < PLACEHOLDER_MAX_BYTES;
+  } catch {
+    return false;
+  }
+};
+
 const run = (cmd, args) => new Promise((resolve, reject) => {
   execFile(cmd, args, { timeout: 120000 }, (error, stdout, stderr) => {
     if (error) reject(new Error(`${cmd} failed: ${stderr || error.message}`));
@@ -82,6 +99,11 @@ const extractFrame = async (videoUrl, outPath) => {
     orderBy: { createdAt: 'asc' },
   });
   const affected = posts.filter(isBadThumb);
+  // Also catch client-generated placeholder thumbnails (tiny flat JPEGs).
+  for (const post of posts) {
+    if (affected.includes(post)) continue;
+    if (await isPlaceholderThumb(post)) affected.push(post);
+  }
 
   console.log(`${posts.length} video posts scanned, ${affected.length} missing a real thumbnail.`);
   if (!affected.length) {
