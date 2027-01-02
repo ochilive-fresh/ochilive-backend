@@ -308,16 +308,39 @@ const getPosts = async (req, res) => {
   const visibility = canSeeFollowersPosts ? ['public', 'followers'] : ['public'];
   if (viewerId === String(user.id)) visibility.push('private');
   const statuses = viewerId === String(user.id) ? ['published', 'queued'] : ['published'];
-  const posts = await prisma.video.findMany({
-    where: { creatorId: user.id, status: { in: statuses }, visibility: { in: visibility }, ...publicPostWhere() },
-    orderBy: { createdAt: 'desc' },
-  });
-  return res.json(posts.map((post) => ({
+  const where = { creatorId: user.id, status: { in: statuses }, visibility: { in: visibility }, ...publicPostWhere() };
+
+  const format = (post) => ({
     ...formatPost(post),
     creatorId: user.id,
     creatorName: user.name,
     creatorUsername: user.username,
-  })));
+  });
+
+  const hasPagination = req.query.page !== undefined || req.query.limit !== undefined;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(24, Math.max(1, parseInt(req.query.limit, 10) || 15));
+  if (!hasPagination) {
+    const posts = await prisma.video.findMany({ where, orderBy: { createdAt: 'desc' } });
+    return res.json(posts.map(format));
+  }
+
+  const [total, posts] = await Promise.all([
+    prisma.video.count({ where }),
+    prisma.video.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+  ]);
+  return res.json({
+    posts: posts.map(format),
+    page,
+    limit,
+    total,
+    hasMore: page * limit < total,
+  });
 };
 
 const getReshares = async (req, res) => {
